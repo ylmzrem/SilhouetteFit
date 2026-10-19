@@ -1,0 +1,290 @@
+{
+  "tshirt_white": {
+    "id": "tshirt_white",
+    "name": "Classic White T-Shirt",
+    "category": "tshirt",
+    "category_label": "T-Shirt",
+    "category_tr": "T-Shirt",
+    "description": "Breathable 100% cotton fabric with a timeless crew neck cut.",
+    "image_file": "tshirt_white.png",
+    "color_hex": "#f1f5f9",
+    "control_points": {
+      "collar_center": [
+        300.0,
+        100.0
+      ],
+      "collar_left": [
+        240.0,
+        83.0
+      ],
+      "collar_right": [
+        360.0,
+        83.0
+      ],
+      "shoulder_left": [
+        70.0,
+        110.0
+      ],
+      "shoulder_right": [
+        530.0,
+        110.0
+      ],
+      "armpit_left": [
+        150.0,
+        275.0
+      ],
+      "armpit_right": [
+        450.0,
+        275.0
+      ],
+      "chest_center": [
+        300.0,
+        275.0
+      ],
+      "waist_left": [
+        165.0,
+        460.0
+      ],
+      "waist_right": [
+        435.0,
+        460.0
+      ],
+      "hem_left": [
+        160.0,
+        620.0
+      ],
+      "hem_right": [
+        440.0,
+        620.0
+      ],
+      "hem_center": [
+        300.0,
+        630.0
+      ],
+      "sleeve_left_end": [
+        75.0,
+        280.0
+      ],
+      "sleeve_right_end": [
+        525.0,
+        280.0
+      ]
+    }
+  },
+  "sweater_navy": {
+    "id": "sweater_navy",
+    "name": "Navy Relaxed Sweater",
+    "category": "sweater",
+    "category_label": "Sweater / Sweatshirt",
+    "category_tr": "Sweater / Sweatshirt",
+    "description": "Ribbed cuff details and a relaxed drape, ideal for cooler days.",
+    "image_file": "sweater_navy.png",
+    "color_hex": "#1e293b",
+    "control_points": {
+      "collar_center": [
+        300.0,
+        95.0
+      ],
+      "collar_left": [
+        245.0,
+        78.0
+      ],
+      "collar_right": [
+        355.0,
+        78.0
+      ],
+      "shoulder_left": [
+        60.0,
+        100.0
+      ],
+      "shoulder_right": [
+        540.0,
+        100.0
+      ],
+      "armpit_left": [
+        150.0,
+        280.0
+      ],
+      "armpit_right": [
+        450.0,
+        280.0
+      ],
+      "chest_center": [
+        300.0,
+        280.0
+      ],
+      "waist_left": [
+        160.0,
+        470.0
+      ],
+      "waist_right": [
+        440.0,
+        470.0
+      ],
+      "hem_left": [
+        155.0,
+        660.0
+      ],
+      "hem_right": [
+        445.0,
+        660.0
+      ],
+      "hem_center": [
+        300.0,
+        665.0
+      ],
+      "sleeve_left_end": [
+        60.0,
+        560.0
+      ],
+      "sleeve_right_end": [
+        540.0,
+        560.0
+      ]
+    }
+  },
+  "shirt_oxford": {
+    "id": "shirt_oxford",
+    "name": "Light Blue Oxford Shirt",
+    "category": "shirt",
+    "category_label": "Oxford Shirt",
+    "category_tr": "Oxford Shirt",
+    "description": "Classic button-down collar with pearl button accents, suitable for both office and casual wear.",
+    "image_file": "shirt_oxford.png",
+    "color_hex": "#93c5fd",
+    "control_points": {
+      "collar_center": [
+        300.0,
+        155.0
+      ],
+      "collar_left": [
+        240.0,
+        135.0
+      ],
+      "collar_right": [
+        360.0,
+        135.0
+      ],
+      "shoulder_left": [
+        65.0,
+        105.0
+      ],
+      "shoulder_right": [
+        535.0,
+        105.0
+      ],
+      "armpit_left": [
+        155.0,
+        275.0
+      ],
+      "armpit_right": [
+        445.0,
+        275.0
+      ],
+      "chest_center": [
+        300.0,
+        275.0
+      ],
+      "waist_left": [
+        165.0,
+        460.0
+      ],
+      "waist_right": [
+        435.0,
+        460.0
+      ],
+      "hem_left": [
+        155.0,
+        650.0
+      ],
+      "hem_right": [
+        445.0,
+        650.0
+      ],
+      "hem_center": [
+        300.0,
+        665.0
+      ],
+      "sleeve_left_end": [
+        75.0,
+        540.0
+      ],
+      "sleeve_right_end": [
+        525.0,
+        540.0
+      ]
+    }
+  },
+  "tshirt_emerald": {
+    "id": "tshirt_emerald",
+    "name": "Emerald Green Casual T-Shirt",
+    "category": "tshirt",
+    "category_label": "T-Shirt",
+    "category_tr": "T-Shirt",
+    "description": "Organically dyed combed cotton with a modern, dynamic look.",
+    "image_file": "tshirt_emerald.png",
+    "color_hex": "#059669",
+    "control_points": {
+      "collar_center": [
+        300.0,
+        100.0
+      ],
+      "collar_left": [
+        240.0,
+        83.0
+      ],
+      "collar_right": [
+        360.0,
+        83.0
+      ],
+      "shoulder_left": [
+        70.0,
+        110.0
+      ],
+      "shoulder_right": [
+        530.0,
+        110.0
+      ],
+      "armpit_left": [
+        150.0,
+        275.0
+      ],
+      "armpit_right": [
+        450.0,
+        275.0
+      ],
+      "chest_center": [
+        300.0,
+        275.0
+      ],
+      "waist_left": [
+        165.0,
+        460.0
+      ],
+      "waist_right": [
+        435.0,
+        460.0
+      ],
+      "hem_left": [
+        160.0,
+        620.0
+      ],
+      "hem_right": [
+        440.0,
+        620.0
+      ],
+      "hem_center": [
+        300.0,
+        630.0
+      ],
+      "sleeve_left_end": [
+        75.0,
+        280.0
+      ],
+      "sleeve_right_end": [
+        525.0,
+        280.0
+      ]
+    }
+  }
+}
