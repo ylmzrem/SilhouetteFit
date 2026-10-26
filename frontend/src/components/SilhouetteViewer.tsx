@@ -12,7 +12,7 @@ export const SilhouetteViewer: React.FC<SilhouetteViewerProps> = ({
   silhouetteData,
   isLoading,
 }) => {
-  const [showGuides, setShowGuides] = useState(true);
+  const [showGuides, setShowGuides] = useState(false);
 
   return (
     <div className="silhouette-stage" id="silhouette-viewer-panel">
@@ -51,14 +51,12 @@ export const SilhouetteViewer: React.FC<SilhouetteViewerProps> = ({
       )}
 
       {/* SVG Silhouette Viewport */}
-      <div className="svg-container">
+      <div className={`svg-container${showGuides ? '' : ' guides-hidden'}`}>
         {silhouetteData ? (
           <div
             style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
             dangerouslySetInnerHTML={{
-              __html: showGuides
-                ? silhouetteData.svg
-                : silhouetteData.svg.replace(/id="measurement-guides"[\s\S]*?<\/g>/, 'id="measurement-guides" style="display:none"></g>')
+              __html: silhouetteData.svg
             }}
           />
         ) : (

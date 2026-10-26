@@ -47,7 +47,9 @@ W_{\text{hip}} &\approx \frac{C_{\text{hip}}}{2.78} \quad \text{(Pelvic structur
 W_{\text{shoulder}} &= \text{Biacromial Shoulder Width (direct cm diameter)}
 \end{aligned}$$
 
-Computed landmark points are mapped onto an $800 \times 1000$ reference coordinate canvas and smoothly interpolated with Cubic Bézier splines adhering to high-fashion figure (Fashion Croquis) standards.
+Computed landmark points are mapped onto an $800 \times 1000$ reference coordinate canvas. The adult figure uses a 7.5-head proportion, a relaxed A-pose, and rounded Bézier contours with volume around joints. Entered circumferences determine torso widths without exaggerated waist or hip styling. Both the SVG preview and PNG fitting result use the same paths from `backend/app/vision/body_geometry.py`. Measurement guides are hidden initially and can be toggled on.
+
+Torso lengths that would produce implausible vertical ordering are bounded to 24–38% of the displayed height. This keeps independently entered extreme measurements from inverting the legs; the silhouette remains a geometric approximation.
 
 ### 2. Thin-Plate Spline (TPS)
 TPS is based on the physical principle of **minimum bending energy** required to deform an infinite thin metal plate through $N$ landmark constraints:

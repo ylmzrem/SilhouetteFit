@@ -145,7 +145,7 @@ export const MeasurementForm: React.FC<MeasurementFormProps> = ({
               <User size={18} />
               <div style={{ textAlign: 'left' }}>
                 <div style={{ fontWeight: 700, fontSize: '0.92rem' }}>Male Model</div>
-                <div style={{ fontSize: '0.74rem', opacity: 0.85 }}>V-Taper Torso, Pectoral & Shoulders</div>
+                <div style={{ fontSize: '0.74rem', opacity: 0.85 }}>Natural Adult Proportions</div>
               </div>
             </button>
 
@@ -159,7 +159,7 @@ export const MeasurementForm: React.FC<MeasurementFormProps> = ({
               <User size={18} />
               <div style={{ textAlign: 'left' }}>
                 <div style={{ fontWeight: 700, fontSize: '0.92rem' }}>Female Model</div>
-                <div style={{ fontSize: '0.74rem', opacity: 0.85 }}>Defined Waist & Curvature</div>
+                <div style={{ fontSize: '0.74rem', opacity: 0.85 }}>Natural Adult Proportions</div>
               </div>
             </button>
           </div>
@@ -195,7 +195,7 @@ export const MeasurementForm: React.FC<MeasurementFormProps> = ({
               Anatomical Measuring Tip:
             </strong>
             Hold the measuring tape level and snug against your body without compressing. Sliders reflect
-            immediately on the live Fashion Croquis figure to your right.
+            immediately on the live body silhouette to your right.
           </div>
         </div>
 
