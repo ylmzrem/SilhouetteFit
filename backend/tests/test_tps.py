@@ -87,3 +87,17 @@ def test_warp_image_tps_output():
     assert out.shape == (300, 300, 4)
     # Warped image must contain non-zero alpha pixels
     assert np.sum(out[:, :, 3] > 0) > 0
+
+
+def test_coarse_grid_matches_exact_tps():
+    from app.vision.tps import evaluate_tps_grid
+    rng = np.random.default_rng(3)
+    src = rng.uniform(0, 400, size=(15, 2))
+    dst = src + rng.normal(0, 25, size=src.shape)
+    tps = ThinPlateSpline(regularization=1e-3).fit(src, dst)
+
+    exact_x, exact_y = evaluate_tps_grid(tps, 10, 20, 333, 411, grid_step=1)
+    coarse_x, coarse_y = evaluate_tps_grid(tps, 10, 20, 333, 411, grid_step=4)
+    assert coarse_x.shape == exact_x.shape == (411, 333)
+    assert np.abs(coarse_x - exact_x).max() < 0.5  # sub-pixel
+    assert np.abs(coarse_y - exact_y).max() < 0.5  # sub-pixel

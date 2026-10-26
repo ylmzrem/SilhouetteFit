@@ -118,6 +118,40 @@ class ThinPlateSpline:
         return affine_part + radial_part
 
 
+def _interpolation_matrix(n_fine: int, n_coarse: int, step: int) -> np.ndarray:
+    """(n_fine, n_coarse) linear interpolation weights from a grid sampled every `step` pixels."""
+    weights = np.zeros((n_fine, n_coarse), dtype=np.float64)
+    if n_coarse == 1:
+        weights[:, 0] = 1.0
+        return weights
+    pos = np.arange(n_fine, dtype=np.float64) / step
+    i0 = np.minimum(np.floor(pos).astype(int), n_coarse - 2)
+    t = pos - i0
+    rows = np.arange(n_fine)
+    weights[rows, i0] = 1.0 - t
+    weights[rows, i0 + 1] = t
+    return weights
+
+
+def evaluate_tps_grid(tps: ThinPlateSpline, min_x: int, min_y: int,
+                      box_w: int, box_h: int, grid_step: int = 1) -> Tuple[np.ndarray, np.ndarray]:
+    """
+    Evaluates the mapping for every pixel of a box. With grid_step > 1 the TPS is
+    only solved on a coarse lattice and expanded bilinearly; the surface is smooth,
+    so the error stays far below a pixel while the work drops by ~grid_step².
+    """
+    step = max(1, int(grid_step))
+    nx = (box_w - 1) // step + 2 if step > 1 else box_w
+    ny = (box_h - 1) // step + 2 if step > 1 else box_h
+    grid_x, grid_y = np.meshgrid(min_x + np.arange(nx) * step, min_y + np.arange(ny) * step)
+    mapped = tps.transform(np.column_stack([grid_x.ravel(), grid_y.ravel()]).astype(np.float64))
+    map_x, map_y = mapped[:, 0].reshape(ny, nx), mapped[:, 1].reshape(ny, nx)
+    if step > 1:
+        wy, wx = _interpolation_matrix(box_h, ny, step), _interpolation_matrix(box_w, nx, step)
+        map_x, map_y = wy @ map_x @ wx.T, wy @ map_y @ wx.T
+    return map_x.astype(np.float32), map_y.astype(np.float32)
+
+
 def warp_image_tps(
     src_img_rgba: np.ndarray,
     src_points: np.ndarray,
@@ -125,6 +159,7 @@ def warp_image_tps(
     output_shape: Tuple[int, int] = (1000, 800),
     regularization: float = 1e-4,
     bounding_box_margin: int = 40,
+    grid_step: int = 4,
 ) -> np.ndarray:
     """
     Deforms image via Inverse Warping:
@@ -137,6 +172,7 @@ def warp_image_tps(
     :param output_shape: (Height, Width)
     :param regularization: Regularization factor
     :param bounding_box_margin: Margin around the target bounding box
+    :param grid_step: Pixel spacing of the lattice the TPS is solved on (1 = every pixel)
     :return: Warped RGBA image (output_shape[0], output_shape[1], 4)
     """
     out_h, out_w = output_shape
@@ -159,17 +195,8 @@ def warp_image_tps(
     if box_w <= 0 or box_h <= 0:
         return np.zeros((out_h, out_w, 4), dtype=np.uint8)
 
-    # Target grid coordinates
-    grid_x, grid_y = np.meshgrid(
-        np.arange(min_x, max_x + 1, dtype=np.float32),
-        np.arange(min_y, max_y + 1, dtype=np.float32)
-    )
-    grid_pts = np.column_stack([grid_x.ravel(), grid_y.ravel()])  # (box_h * box_w, 2)
-
     # Inverse transformation: target (u, v) -> source (x, y)
-    mapped_pts = inv_tps.transform(grid_pts)
-    map_x = mapped_pts[:, 0].reshape((box_h, box_w)).astype(np.float32)
-    map_y = mapped_pts[:, 1].reshape((box_h, box_w)).astype(np.float32)
+    map_x, map_y = evaluate_tps_grid(inv_tps, min_x, min_y, box_w, box_h, grid_step)
 
     # Sample cropped patch from source image using cv2.remap with bicubic interpolation
     warped_patch = cv2.remap(

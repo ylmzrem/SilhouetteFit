@@ -2,6 +2,7 @@
 SilhouetteFit - API Endpoints Integration Tests
 """
 
+import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 from main import app
@@ -76,7 +77,76 @@ def test_api_try_on():
     assert data["success"] is True
     assert data["result_image"].startswith("data:image/png;base64,")
     assert data["silhouette_image"].startswith("data:image/png;base64,")
-    assert data["garment_warped"].startswith("data:image/png;base64,")
+    assert data["fit_map_image"].startswith("data:image/png;base64,")
+    assert data["garment_warped"] is None  # only sent when include_garment_layer is set
     assert "fit_analysis" in data
     assert "execution_time_ms" in data
     assert data["execution_time_ms"] > 0
+
+
+MEASUREMENTS = {"height": 175.0, "chest_circ": 98.0, "waist_circ": 80.0, "hip_circ": 96.0, "shoulder_width": 44.0}
+
+
+@pytest.mark.parametrize("garment_id", ["sweater_navy", "pants_chino", "skirt_burgundy", "dress_teal"])
+def test_api_try_on_every_category(garment_id):
+    res = client.post("/api/try-on", json={"measurements": MEASUREMENTS, "garment_id": garment_id})
+    assert res.status_code == 200
+    fit = res.json()["fit_analysis"]
+    assert fit["has_size_chart"] is True
+    assert fit["selected_size"] == fit["recommended_size"]
+    assert {z["status"] for z in fit["zones"]} <= {"tight", "snug", "good", "loose", "short", "long"}
+    assert len(fit["sizes"]) >= 4
+
+
+def test_api_try_on_size_override_and_garment_layer():
+    res = client.post("/api/try-on", json={
+        "measurements": MEASUREMENTS, "garment_id": "tshirt_white", "size": "XS", "include_garment_layer": True,
+    })
+    assert res.status_code == 200
+    data = res.json()
+    assert data["fit_analysis"]["selected_size"] == "XS"
+    assert data["fit_analysis"]["fit_verdict"] == "Too Tight"
+    assert data["garment_warped"].startswith("data:image/png;base64,")
+
+
+def test_api_try_on_rejects_bad_input():
+    bad_style = client.post("/api/try-on", json={"measurements": MEASUREMENTS, "fit_style": "baggy"})
+    assert bad_style.status_code == 422
+    missing = client.post("/api/try-on", json={"measurements": MEASUREMENTS, "garment_id": "custom_gone"})
+    assert missing.status_code == 404
+    assert "upload" in missing.json()["detail"].lower()
+
+
+def _photo_bytes(fmt="JPEG"):
+    """A green garment shape photographed on a light grey backdrop."""
+    import io
+    import cv2
+    from PIL import Image
+    img = np.full((420, 360, 3), 236, dtype=np.uint8)
+    pts = np.array([[120, 40], [240, 40], [330, 120], [290, 170], [260, 150],
+                    [255, 390], [105, 390], [100, 150], [70, 170], [30, 120]], np.int32)
+    cv2.fillPoly(img, [pts], (30, 140, 90))
+    buffer = io.BytesIO()
+    Image.fromarray(img).save(buffer, format=fmt)
+    return buffer.getvalue()
+
+
+def test_api_upload_removes_background_and_tries_on():
+    res = client.post("/api/garments/upload", files={"file": ("tee.jpg", _photo_bytes(), "image/jpeg")},
+                      data={"category": "tshirt"})
+    assert res.status_code == 200
+    data = res.json()
+    assert data["background_removed"] is True
+    assert data["garment_id"].startswith("custom_")
+
+    try_on = client.post("/api/try-on", json={"measurements": MEASUREMENTS, "garment_id": data["garment_id"]})
+    assert try_on.status_code == 200
+    assert try_on.json()["fit_analysis"]["has_size_chart"] is False
+
+
+def test_api_upload_validation():
+    not_image = client.post("/api/garments/upload", files={"file": ("x.png", b"not an image", "image/png")})
+    assert not_image.status_code == 400
+    bad_category = client.post("/api/garments/upload", files={"file": ("t.jpg", _photo_bytes(), "image/jpeg")},
+                               data={"category": "hat"})
+    assert bad_category.status_code == 400

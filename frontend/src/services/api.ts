@@ -1,97 +1,87 @@
-import type { BodyMeasurements, SilhouetteResponse, Garment, TryOnRequest, TryOnResponse } from '../types';
+import type {
+  BodyMeasurements,
+  SilhouetteResponse,
+  Garment,
+  TryOnRequest,
+  TryOnResponse,
+  UploadResponse,
+} from '../types';
 
-const API_BASE_URL = 'http://127.0.0.1:8000/api';
+const API_BASE_URL: string = import.meta.env.VITE_API_URL ?? 'http://127.0.0.1:8000/api';
+
+/** Error carrying the HTTP status, so callers can react to e.g. 404 differently. */
+export class ApiError extends Error {
+  readonly status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export const isAbortError = (err: unknown): boolean =>
+  err instanceof DOMException && err.name === 'AbortError';
+
+const errorMessage = (err: unknown, fallback: string): string =>
+  err instanceof Error && err.message ? err.message : fallback;
+
+/** fetch + JSON with readable errors; aborts are re-thrown untouched. */
+async function request<T>(path: string, init: RequestInit, fallback: string): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE_URL}${path}`, init);
+  } catch (err) {
+    if (isAbortError(err)) throw err;
+    throw new ApiError(
+      `Unable to connect to server: ${errorMessage(err, 'Please ensure the Python FastAPI backend service is running.')}`,
+      0,
+    );
+  }
+  if (!res.ok) {
+    const data: { detail?: unknown } = await res.json().catch(() => ({}));
+    const detail = typeof data.detail === 'string'
+      ? data.detail
+      : Array.isArray(data.detail) ? 'Some values are outside the supported range.' : fallback;
+    throw new ApiError(detail, res.status);
+  }
+  return res.json() as Promise<T>;
+}
+
+const postJson = <T>(path: string, body: unknown, fallback: string, signal?: AbortSignal) =>
+  request<T>(path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+    signal,
+  }, fallback);
 
 export const api = {
-  /**
-   * System health check
-   */
-  async checkHealth(): Promise<{ status: string; message: string }> {
-    try {
-      const res = await fetch(`${API_BASE_URL}/health`);
-      if (!res.ok) throw new Error('Server did not respond');
-      return await res.json();
-    } catch (err: any) {
-      throw new Error(`Unable to connect to server: ${err.message || 'Please ensure the Python FastAPI backend service is running.'}`);
-    }
+  /** System health check */
+  checkHealth(): Promise<{ status: string; message: string }> {
+    return request('/health', {}, 'Server did not respond');
   },
 
-  /**
-   * Parametric silhouette generation request
-   */
-  async generateSilhouette(measurements: BodyMeasurements): Promise<SilhouetteResponse> {
-    try {
-      const res = await fetch(`${API_BASE_URL}/silhouette`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(measurements),
-      });
-      if (!res.ok) {
-        const errData = await res.json().catch(() => ({}));
-        throw new Error(errData.detail || 'An error occurred while computing silhouette');
-      }
-      return await res.json();
-    } catch (err: any) {
-      throw new Error(err.message || 'Failed to communicate with silhouette service');
-    }
+  /** Parametric silhouette generation request */
+  generateSilhouette(measurements: BodyMeasurements, signal?: AbortSignal): Promise<SilhouetteResponse> {
+    return postJson('/silhouette', measurements, 'An error occurred while computing silhouette', signal);
   },
 
-  /**
-   * Sample garment catalog
-   */
+  /** Sample garment catalog */
   async getGarments(): Promise<Garment[]> {
-    try {
-      const res = await fetch(`${API_BASE_URL}/garments`);
-      if (!res.ok) {
-        throw new Error('Failed to retrieve garment catalog');
-      }
-      const data = await res.json();
-      return data.items || [];
-    } catch (err: any) {
-      throw new Error(err.message || 'An issue occurred while loading catalog data');
-    }
+    const data = await request<{ items?: Garment[] }>('/garments', {}, 'Failed to retrieve garment catalog');
+    return data.items ?? [];
   },
 
-  /**
-   * Custom garment upload (PNG, JPEG, WebP)
-   */
-  async uploadGarment(file: File, category: string = 'tshirt'): Promise<any> {
+  /** Custom garment upload (PNG, JPEG, WebP); the server removes plain backgrounds. */
+  uploadGarment(file: File, category: string = 'tshirt'): Promise<UploadResponse> {
     const formData = new FormData();
     formData.append('file', file);
     formData.append('category', category);
-
-    try {
-      const res = await fetch(`${API_BASE_URL}/garments/upload`, {
-        method: 'POST',
-        body: formData,
-      });
-      if (!res.ok) {
-        const errData = await res.json().catch(() => ({}));
-        throw new Error(errData.detail || 'An error occurred while uploading image');
-      }
-      return await res.json();
-    } catch (err: any) {
-      throw new Error(err.message || 'Failed to transfer image to server');
-    }
+    return request('/garments/upload', { method: 'POST', body: formData }, 'An error occurred while uploading image');
   },
 
-  /**
-   * Virtual try-on (TPS deformation)
-   */
-  async executeTryOn(request: TryOnRequest): Promise<TryOnResponse> {
-    try {
-      const res = await fetch(`${API_BASE_URL}/try-on`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(request),
-      });
-      if (!res.ok) {
-        const errData = await res.json().catch(() => ({}));
-        throw new Error(errData.detail || 'An error occurred while computing virtual try-on');
-      }
-      return await res.json();
-    } catch (err: any) {
-      throw new Error(err.message || 'Could not reach virtual try-on service');
-    }
+  /** Virtual try-on (TPS deformation, size recommendation and fit map) */
+  executeTryOn(req: TryOnRequest, signal?: AbortSignal): Promise<TryOnResponse> {
+    return postJson('/try-on', req, 'An error occurred while computing virtual try-on', signal);
   },
 };

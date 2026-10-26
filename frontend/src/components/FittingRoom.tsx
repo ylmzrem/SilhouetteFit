@@ -4,47 +4,123 @@ import {
   Download,
   RotateCcw,
   Sliders,
-  Columns,
   Layers,
-  Clock,
-  CheckCircle,
   AlertTriangle,
+  SplitSquareHorizontal,
+  Thermometer,
+  ChevronDown,
 } from 'lucide-react';
-import type { BodyMeasurements, Garment, TryOnResponse } from '../types';
+import type { BodyMeasurements, FitStyle, Garment, TryOnResponse } from '../types';
+import { CompareSlider } from './CompareSlider';
+import { FitLegend, FitReport } from './FitReport';
+
+type ViewMode = 'fitted' | 'compare' | 'fitmap';
 
 interface FittingRoomProps {
   measurements: BodyMeasurements;
   selectedGarment: Garment | null;
   tryOnResult: TryOnResponse | null;
   isLoading: boolean;
-  onExecuteTryOn: (style: 'slim' | 'regular' | 'relaxed', smoothness: number) => void;
+  fitStyle: FitStyle;
+  onFitStyleChange: (style: FitStyle) => void;
+  smoothness: number;
+  onSmoothnessChange: (value: number) => void;
+  selectedSize: string | null;
+  onSizeChange: (size: string | null) => void;
+  onRefresh: () => void;
   onReset: () => void;
   onBackToMeasurements: () => void;
   onBackToGarments: () => void;
 }
+
+const FIT_STYLES: { value: FitStyle; label: string }[] = [
+  { value: 'slim', label: 'Slim' },
+  { value: 'regular', label: 'Regular' },
+  { value: 'relaxed', label: 'Relaxed' },
+];
+
+const VIEW_MODES: { value: ViewMode; label: string; icon: React.ReactNode }[] = [
+  { value: 'fitted', label: 'Fitted Try-On', icon: <Layers size={14} /> },
+  { value: 'compare', label: 'Before / After', icon: <SplitSquareHorizontal size={14} /> },
+  { value: 'fitmap', label: 'Fit Map', icon: <Thermometer size={14} /> },
+];
+
+const fileSafe = (name: string) => name.replace(/[^a-z0-9]+/gi, '_').replace(/^_|_$/g, '');
 
 export const FittingRoom: React.FC<FittingRoomProps> = ({
   measurements,
   selectedGarment,
   tryOnResult,
   isLoading,
-  onExecuteTryOn,
+  fitStyle,
+  onFitStyleChange,
+  smoothness,
+  onSmoothnessChange,
+  selectedSize,
+  onSizeChange,
+  onRefresh,
   onReset,
   onBackToMeasurements,
   onBackToGarments,
 }) => {
-  const [fitStyle, setFitStyle] = useState<'slim' | 'regular' | 'relaxed'>('regular');
-  const [smoothness, setSmoothness] = useState<number>(0.001);
-  const [viewMode, setViewMode] = useState<'fitted' | 'side-by-side' | 'silhouette'>('fitted');
+  const [viewMode, setViewMode] = useState<ViewMode>('fitted');
+  const [showAdvanced, setShowAdvanced] = useState(false);
+
+  const sizes = Object.keys(selectedGarment?.size_chart ?? {});
+  const analysis = tryOnResult?.fit_analysis;
+  // Ignore a result that still belongs to the previously selected garment.
+  const analysisMatches = !!analysis && (sizes.length === 0 ? !analysis.has_size_chart : sizes.includes(analysis.selected_size));
+  const recommended = analysisMatches ? analysis?.recommended_size : undefined;
+  const verdictBySize = new Map<string, string>(
+    analysisMatches && analysis ? analysis.sizes.map((s): [string, string] => [s.size, s.verdict]) : [],
+  );
+  const activeSize = selectedSize ?? recommended ?? null;
 
   const handleDownload = () => {
-    if (!tryOnResult?.result_image) return;
+    if (!tryOnResult) return;
+    const isMap = viewMode === 'fitmap';
     const link = document.createElement('a');
-    link.href = tryOnResult.result_image;
-    link.download = `SilhouetteFit_TryOn_${selectedGarment?.name || 'Result'}.png`;
+    link.href = isMap ? tryOnResult.fit_map_image : tryOnResult.result_image;
+    const size = analysisMatches && analysis ? `_${analysis.selected_size}` : '';
+    link.download = `SilhouetteFit_${fileSafe(selectedGarment?.name || 'Result')}${size}${isMap ? '_FitMap' : ''}.png`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+  };
+
+  const renderStage = () => {
+    if (!tryOnResult) {
+      if (isLoading) {
+        return (
+          <div className="stage-placeholder">
+            <div className="spinner spinner-primary" style={{ width: 42, height: 42, margin: '0 auto 1rem' }} />
+            <div className="stage-placeholder-title">Computing Thin-Plate Spline (TPS)...</div>
+            <p>Mapping garment control landmarks to your silhouette and interpolating pixels.</p>
+          </div>
+        );
+      }
+      return (
+        <div className="stage-placeholder">
+          <Sparkles size={48} color="var(--primary-200)" style={{ margin: '0 auto 1rem' }} />
+          <div className="stage-placeholder-title">Awaiting Fitting Simulation</div>
+          <p>Select a garment to see it fitted to your silhouette. Changes update automatically.</p>
+        </div>
+      );
+    }
+    if (viewMode === 'compare' && tryOnResult.silhouette_image) {
+      return (
+        <CompareSlider
+          before={tryOnResult.silhouette_image}
+          after={tryOnResult.result_image}
+          beforeLabel="Silhouette"
+          afterLabel="Fitted"
+        />
+      );
+    }
+    if (viewMode === 'fitmap') {
+      return <img src={tryOnResult.fit_map_image} alt="Fit map: garment zones coloured by fit" />;
+    }
+    return <img src={tryOnResult.result_image} alt="SilhouetteFit Try-On Result" id="fitted-result-img" />;
   };
 
   return (
@@ -55,7 +131,7 @@ export const FittingRoom: React.FC<FittingRoomProps> = ({
           <div className="card-header">
             <h2 className="card-title">
               <Sliders size={20} color="var(--primary-600)" />
-              Virtual Fitting & Pattern Controls
+              Virtual Fitting & Size Controls
             </h2>
             <button className="btn btn-secondary btn-sm" onClick={onReset} title="Reset Settings">
               <RotateCcw size={14} />
@@ -65,18 +141,16 @@ export const FittingRoom: React.FC<FittingRoomProps> = ({
 
           <div className="card-body">
             {/* Selected Garment & Details */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', padding: '0.9rem', background: 'var(--bg-subtle)', borderRadius: 'var(--radius-md)', marginBottom: '1.25rem' }}>
+            <div className="selected-garment-row">
               {selectedGarment ? (
                 <>
-                  <div style={{ width: 60, height: 60, background: '#fff', borderRadius: 'var(--radius-sm)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 4 }}>
-                    <img src={selectedGarment.image_data} alt={selectedGarment.name} style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }} />
+                  <div className="selected-garment-thumb">
+                    <img src={selectedGarment.image_data} alt={selectedGarment.name} />
                   </div>
-                  <div style={{ flex: 1 }}>
-                    <div style={{ fontSize: '0.92rem', fontWeight: 700, color: 'var(--text-primary)' }}>
-                      {selectedGarment.name}
-                    </div>
-                    <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-                      {selectedGarment.category_label || selectedGarment.category_tr || selectedGarment.category}
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div className="selected-garment-name">{selectedGarment.name}</div>
+                    <div className="selected-garment-meta">
+                      {selectedGarment.category_label || selectedGarment.category}
                     </div>
                   </div>
                   <button className="btn btn-secondary btn-sm" onClick={onBackToGarments}>
@@ -92,237 +166,168 @@ export const FittingRoom: React.FC<FittingRoomProps> = ({
 
             {/* Active Body Measurements */}
             <div style={{ marginBottom: '1.25rem' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
-                <span style={{ fontSize: '0.85rem', fontWeight: 700, color: 'var(--text-primary)' }}>
-                  Active Body Measurements
-                </span>
-                <button
-                  className="btn btn-secondary btn-sm"
-                  onClick={onBackToMeasurements}
-                  style={{ padding: '0.2rem 0.6rem', fontSize: '0.75rem' }}
-                >
+              <div className="section-row">
+                <span className="section-title">Active Body Measurements</span>
+                <button className="btn btn-secondary btn-sm btn-xs" onClick={onBackToMeasurements}>
                   Update Measurements
                 </button>
               </div>
-
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '0.5rem', textAlign: 'center' }}>
-                <div style={{ background: '#fff', border: '1px solid var(--border-subtle)', padding: '0.5rem', borderRadius: 'var(--radius-sm)' }}>
-                  <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>Height</div>
-                  <div style={{ fontWeight: 700, fontSize: '0.88rem' }}>{measurements.height} cm</div>
-                </div>
-                <div style={{ background: '#fff', border: '1px solid var(--border-subtle)', padding: '0.5rem', borderRadius: 'var(--radius-sm)' }}>
-                  <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>Chest</div>
-                  <div style={{ fontWeight: 700, fontSize: '0.88rem' }}>{measurements.chest_circ} cm</div>
-                </div>
-                <div style={{ background: '#fff', border: '1px solid var(--border-subtle)', padding: '0.5rem', borderRadius: 'var(--radius-sm)' }}>
-                  <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>Waist</div>
-                  <div style={{ fontWeight: 700, fontSize: '0.88rem' }}>{measurements.waist_circ} cm</div>
-                </div>
+              <div className="measurement-chips">
+                {([
+                  ['Height', measurements.height],
+                  ['Chest', measurements.chest_circ],
+                  ['Waist', measurements.waist_circ],
+                  ['Hip', measurements.hip_circ],
+                ] as const).map(([label, value]) => (
+                  <div key={label} className="measurement-chip">
+                    <div className="measurement-chip-label">{label}</div>
+                    <div className="measurement-chip-value">{value} cm</div>
+                  </div>
+                ))}
               </div>
             </div>
 
             {/* Fit Preference */}
             <div className="form-group">
               <label className="form-label">Fit Preference</label>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '0.5rem' }}>
-                <button
-                  className={`btn btn-sm ${fitStyle === 'slim' ? 'btn-primary' : 'btn-secondary'}`}
-                  onClick={() => setFitStyle('slim')}
-                >
-                  Slim
-                </button>
-                <button
-                  className={`btn btn-sm ${fitStyle === 'regular' ? 'btn-primary' : 'btn-secondary'}`}
-                  onClick={() => setFitStyle('regular')}
-                >
-                  Regular
-                </button>
-                <button
-                  className={`btn btn-sm ${fitStyle === 'relaxed' ? 'btn-primary' : 'btn-secondary'}`}
-                  onClick={() => setFitStyle('relaxed')}
-                >
-                  Relaxed
-                </button>
+              <div className="segmented">
+                {FIT_STYLES.map(({ value, label }) => (
+                  <button
+                    key={value}
+                    className={`btn btn-sm ${fitStyle === value ? 'btn-primary' : 'btn-secondary'}`}
+                    onClick={() => onFitStyleChange(value)}
+                  >
+                    {label}
+                  </button>
+                ))}
               </div>
+              <div className="input-helper">Sets how much ease the size recommendation aims for.</div>
             </div>
 
-            {/* TPS Regularization Parameter (Smoothness Lambda) */}
-            <div className="form-group" style={{ marginTop: '1rem' }}>
-              <div className="form-label">
-                <span>TPS Flexibility / Regularization (λ)</span>
-                <span className="form-value-tag">{smoothness}</span>
+            {/* Size Selection */}
+            {sizes.length > 0 && (
+              <div className="form-group" style={{ marginTop: '1rem' }}>
+                <div className="form-label">
+                  <span>Size</span>
+                  {selectedSize && (
+                    <button className="link-btn" onClick={() => onSizeChange(null)}>
+                      Use recommended
+                    </button>
+                  )}
+                </div>
+                <div className="size-chips">
+                  {sizes.map((size) => {
+                    const verdict = verdictBySize.get(size);
+                    return (
+                      <button
+                        key={size}
+                        className={`size-chip ${activeSize === size ? 'active' : ''} ${verdict === 'Too Tight' ? 'tight' : ''}`}
+                        onClick={() => onSizeChange(size === recommended ? null : size)}
+                        title={verdict ? `${size}: ${verdict}` : size}
+                      >
+                        {size}
+                        {size === recommended && <span className="size-chip-badge">Best</span>}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
-              <input
-                type="range"
-                min="0.0001"
-                max="0.01"
-                step="0.0001"
-                value={smoothness}
-                onChange={(e) => setSmoothness(parseFloat(e.target.value))}
-                style={{ width: '100%' }}
-              />
-              <div className="input-helper">
-                Lower values enforce tighter landmark adherence; higher values produce smoother fabric bending.
-              </div>
-            </div>
+            )}
 
-            {/* Fitting Action Button */}
-            <div style={{ marginTop: '1.5rem' }}>
-              <button
-                className="btn btn-primary"
-                style={{ width: '100%' }}
-                disabled={isLoading || !selectedGarment}
-                onClick={() => onExecuteTryOn(fitStyle, smoothness)}
-                id="run-try-on-btn"
-              >
-                {isLoading ? (
-                  <>
-                    <div className="spinner" />
-                    <span>Computing TPS Deformation...</span>
-                  </>
-                ) : (
-                  <>
-                    <Sparkles size={18} />
-                    <span>Start Visualization (TPS Try-On)</span>
-                  </>
-                )}
-              </button>
+            {/* Advanced: TPS Regularization Parameter (Smoothness Lambda) */}
+            <button className="advanced-toggle" onClick={() => setShowAdvanced(!showAdvanced)} aria-expanded={showAdvanced}>
+              <ChevronDown size={14} style={{ transform: showAdvanced ? 'rotate(180deg)' : 'none' }} />
+              Advanced warp settings
+            </button>
+            {showAdvanced && (
+              <div className="form-group" style={{ marginTop: '0.5rem' }}>
+                <div className="form-label">
+                  <span>TPS Flexibility / Regularization (λ)</span>
+                  <span className="form-value-tag">{smoothness}</span>
+                </div>
+                <input
+                  type="range"
+                  min="0.0001"
+                  max="0.01"
+                  step="0.0001"
+                  value={smoothness}
+                  onChange={(e) => onSmoothnessChange(parseFloat(e.target.value))}
+                  style={{ width: '100%' }}
+                />
+                <div className="input-helper">
+                  Lower values enforce tighter landmark adherence; higher values produce smoother fabric bending.
+                </div>
+              </div>
+            )}
+
+            <div className="live-status">
+              {isLoading ? (
+                <>
+                  <div className="spinner spinner-primary" style={{ width: 14, height: 14, borderWidth: 2 }} />
+                  Updating try-on...
+                </>
+              ) : (
+                <>
+                  <span className="status-dot" style={{ background: tryOnResult ? '#10b981' : 'var(--border-strong)' }} />
+                  {tryOnResult ? 'Live: changes update the preview automatically' : 'Waiting for a garment'}
+                </>
+              )}
             </div>
           </div>
         </div>
 
-        {/* Fit Analysis Card (If completed) */}
-        {tryOnResult?.fit_analysis && (
-          <div className="card" style={{ borderColor: 'var(--primary-200)', background: 'var(--primary-50)' }}>
-            <div className="card-header" style={{ background: 'transparent' }}>
-              <h3 className="card-title" style={{ fontSize: '0.98rem' }}>
-                <CheckCircle size={18} color="var(--primary-600)" />
-                Fit & Sizing Assessment
-              </h3>
-              <span className="fit-badge fit-badge-info">
-                {tryOnResult.fit_analysis.fit_verdict}
-              </span>
-            </div>
-
-            <div className="card-body">
-              <p style={{ fontSize: '0.86rem', color: 'var(--text-secondary)', lineHeight: 1.5, marginBottom: '0.75rem' }}>
-                {tryOnResult.fit_analysis.summary || tryOnResult.fit_analysis.summary_tr}
-              </p>
-
-              <div style={{ display: 'flex', gap: '1rem', fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-                <span>Chest Tension Ratio: <strong>%{Math.round(tryOnResult.fit_analysis.chest_fit_ratio * 100)}</strong></span>
-                <span>Waist Ratio: <strong>%{Math.round(tryOnResult.fit_analysis.waist_fit_ratio * 100)}</strong></span>
-                <span style={{ display: 'flex', alignItems: 'center', gap: 3 }}>
-                  <Clock size={12} /> {tryOnResult.execution_time_ms} ms
-                </span>
-              </div>
-            </div>
-          </div>
+        {/* Fit Analysis Card */}
+        {analysis && analysisMatches && tryOnResult && (
+          <FitReport analysis={analysis} executionTimeMs={tryOnResult.execution_time_ms} />
         )}
       </div>
 
       {/* Right Panel: Visualization Viewport and Comparison */}
       <div className="fitting-viewport" id="fitting-room-viewport">
-        {/* Mode Selector: Fitted / Side-by-Side / Silhouette */}
-        <div className="comparison-mode-selector">
-          <button
-            className={`comparison-btn ${viewMode === 'fitted' ? 'active' : ''}`}
-            onClick={() => setViewMode('fitted')}
-          >
-            <Layers size={14} style={{ display: 'inline', marginRight: 4 }} />
-            Fitted Try-On
-          </button>
-          <button
-            className={`comparison-btn ${viewMode === 'side-by-side' ? 'active' : ''}`}
-            onClick={() => setViewMode('side-by-side')}
-          >
-            <Columns size={14} style={{ display: 'inline', marginRight: 4 }} />
-            Side-by-Side Comparison
-          </button>
-          <button
-            className={`comparison-btn ${viewMode === 'silhouette' ? 'active' : ''}`}
-            onClick={() => setViewMode('silhouette')}
-          >
-            Silhouette Only
-          </button>
+        <div className="comparison-mode-selector" role="tablist">
+          {VIEW_MODES.map(({ value, label, icon }) => (
+            <button
+              key={value}
+              role="tab"
+              aria-selected={viewMode === value}
+              className={`comparison-btn ${viewMode === value ? 'active' : ''}`}
+              onClick={() => setViewMode(value)}
+            >
+              {icon}
+              {label}
+            </button>
+          ))}
         </div>
 
-        {/* Visual Viewport Stage */}
-        <div className="preview-image-container">
-          {isLoading ? (
-            <div style={{ textAlign: 'center', padding: '4rem 1rem' }}>
-              <div className="spinner spinner-primary" style={{ width: 42, height: 42, margin: '0 auto 1rem' }} />
-              <div style={{ fontWeight: 700, color: 'var(--text-primary)', marginBottom: 4 }}>
-                Computing Thin-Plate Spline (TPS)...
-              </div>
-              <p style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>
-                Mapping garment control landmarks to target silhouette and interpolating pixels.
-              </p>
-            </div>
-          ) : tryOnResult ? (
-            viewMode === 'side-by-side' ? (
-              <div style={{ display: 'flex', gap: '1rem', width: '100%', justifyContent: 'center' }}>
-                <div style={{ textAlign: 'center', flex: 1 }}>
-                  <div style={{ fontSize: '0.78rem', fontWeight: 600, color: 'var(--text-muted)', marginBottom: 6 }}>
-                    Body Silhouette
-                  </div>
-                  <img src={tryOnResult.silhouette_image} alt="Silhouette" style={{ maxWidth: '100%', borderRadius: 8 }} />
-                </div>
-                <div style={{ textAlign: 'center', flex: 1 }}>
-                  <div style={{ fontSize: '0.78rem', fontWeight: 600, color: 'var(--primary-600)', marginBottom: 6 }}>
-                    TPS Fitted Result
-                  </div>
-                  <img src={tryOnResult.result_image} alt="Fitted Try-On" style={{ maxWidth: '100%', borderRadius: 8 }} />
-                </div>
-              </div>
-            ) : viewMode === 'silhouette' ? (
-              <img src={tryOnResult.silhouette_image} alt="Body Silhouette" />
-            ) : (
-              <img src={tryOnResult.result_image} alt="SilhouetteFit Try-On Result" id="fitted-result-img" />
-            )
-          ) : (
-            <div style={{ textAlign: 'center', padding: '4rem 1rem', color: 'var(--text-muted)' }}>
-              <Sparkles size={48} color="var(--primary-200)" style={{ margin: '0 auto 1rem' }} />
-              <div style={{ fontWeight: 700, fontSize: '1.05rem', color: 'var(--text-primary)', marginBottom: 6 }}>
-                Awaiting Fitting Simulation
-              </div>
-              <p style={{ fontSize: '0.85rem', maxWidth: 360, margin: '0 auto' }}>
-                Click "Start Visualization" on the left to adapt the selected garment onto your silhouette.
-              </p>
+        <div className={`preview-image-container ${isLoading && tryOnResult ? 'is-updating' : ''}`}>
+          {renderStage()}
+          {isLoading && tryOnResult && (
+            <div className="stage-updating">
+              <div className="spinner spinner-primary" style={{ width: 28, height: 28 }} />
             </div>
           )}
         </div>
 
-        {/* Action Buttons */}
-        {tryOnResult && !isLoading && (
-          <div style={{ marginTop: '1.5rem', display: 'flex', gap: '0.75rem', width: '100%', maxWidth: 440 }}>
-            <button
-              className="btn btn-secondary"
-              style={{ flex: 1 }}
-              onClick={handleDownload}
-              id="download-result-btn"
-            >
-              <Download size={16} />
-              <span>Download Result (PNG)</span>
-            </button>
+        {viewMode === 'fitmap' && tryOnResult && <FitLegend />}
 
-            <button
-              className="btn btn-primary"
-              style={{ flex: 1 }}
-              onClick={() => onExecuteTryOn(fitStyle, smoothness)}
-            >
+        {tryOnResult && (
+          <div className="viewport-actions">
+            <button className="btn btn-secondary" style={{ flex: 1 }} onClick={handleDownload} id="download-result-btn">
+              <Download size={16} />
+              <span>{viewMode === 'fitmap' ? 'Download Fit Map (PNG)' : 'Download Result (PNG)'}</span>
+            </button>
+            <button className="btn btn-primary" style={{ flex: 1 }} onClick={onRefresh} disabled={isLoading}>
               <RotateCcw size={16} />
               <span>Recalculate</span>
             </button>
           </div>
         )}
 
-        {/* Disclaimer Banner */}
         <div className="disclaimer-banner" style={{ width: '100%', maxWidth: 440, marginTop: '1.25rem' }}>
           <AlertTriangle size={18} color="var(--primary-600)" style={{ flexShrink: 0, marginTop: 2 }} />
           <span>
             This visualization is an approximate geometric reference produced via 2D Thin-Plate Spline interpolation;
-            it does not simulate 3D fabric stiffness or seam tension.
+            it does not simulate 3D fabric stiffness or seam tension. Size advice compares chart measurements with yours.
           </span>
         </div>
       </div>

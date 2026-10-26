@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Header } from './components/Header';
 import { Footer } from './components/Footer';
 import { HeroSection } from './components/HeroSection';
@@ -8,25 +8,32 @@ import { GarmentGallery } from './components/GarmentGallery';
 import { FittingRoom } from './components/FittingRoom';
 import { TechnicalInfo } from './components/TechnicalInfo';
 
-import type { BodyMeasurements, SilhouetteResponse, Garment, TryOnResponse } from './types';
-import { api } from './services/api';
+import type { BodyMeasurements, FitStyle, SilhouetteResponse, Garment, TryOnResponse } from './types';
+import { api, isAbortError } from './services/api';
 import './styles/index.css';
+
+// Default Masculine Model (centimeters)
+const DEFAULT_MEASUREMENTS: BodyMeasurements = {
+  height: 180.0,
+  chest_circ: 102.0,
+  waist_circ: 82.0,
+  hip_circ: 98.0,
+  shoulder_width: 46.0,
+  arm_length: 64.0,
+  torso_length: 57.0,
+  gender_presentation: 'masculine',
+};
+const DEFAULT_SMOOTHNESS = 0.001;
+const SILHOUETTE_DEBOUNCE_MS = 150;
+const TRY_ON_DEBOUNCE_MS = 200;
+
+const messageOf = (err: unknown, fallback: string) => (err instanceof Error && err.message ? err.message : fallback);
 
 export const App: React.FC = () => {
   const [activeTab, setActiveTab] = useState<string>('home');
   const [backendOnline, setBackendOnline] = useState<boolean>(false);
 
-  // Body Measurements State (Centimeters) - Default Masculine Model
-  const [measurements, setMeasurements] = useState<BodyMeasurements>({
-    height: 180.0,
-    chest_circ: 102.0,
-    waist_circ: 82.0,
-    hip_circ: 98.0,
-    shoulder_width: 46.0,
-    arm_length: 64.0,
-    torso_length: 57.0,
-    gender_presentation: 'masculine',
-  });
+  const [measurements, setMeasurements] = useState<BodyMeasurements>(DEFAULT_MEASUREMENTS);
 
   // Silhouette Data
   const [silhouetteData, setSilhouetteData] = useState<SilhouetteResponse | null>(null);
@@ -37,22 +44,27 @@ export const App: React.FC = () => {
   const [selectedGarment, setSelectedGarment] = useState<Garment | null>(null);
   const [customGarment, setCustomGarment] = useState<Garment | null>(null);
 
+  // Fitting parameters (changes re-run the try-on automatically)
+  const [fitStyle, setFitStyle] = useState<FitStyle>('regular');
+  const [smoothness, setSmoothness] = useState<number>(DEFAULT_SMOOTHNESS);
+  const [selectedSize, setSelectedSize] = useState<string | null>(null); // null = recommended size
+  const [refreshToken, setRefreshToken] = useState(0);
+
   // Virtual Try-On Result
   const [tryOnResult, setTryOnResult] = useState<TryOnResponse | null>(null);
-  const [tryOnLoading, setTryOnLoading] = useState<boolean>(false);
   const [appError, setAppError] = useState<string | null>(null);
+  // Loading is derived: the try-on is busy until the request for the current inputs settles.
+  const tryOnActive = activeTab === 'fitting' && selectedGarment !== null;
+  const tryOnKey = JSON.stringify([selectedGarment?.id, selectedSize, fitStyle, smoothness, measurements, refreshToken]);
+  const [settledTryOnKey, setSettledTryOnKey] = useState<string | null>(null);
+  const tryOnLoading = tryOnActive && settledTryOnKey !== tryOnKey;
+  // The silhouette PNG only depends on the measurements, so it is fetched once per body.
+  const silhouetteImageCache = useRef<{ key: string; image: string } | null>(null);
 
   // 1. Server Health Check
-  const checkServer = async () => {
-    try {
-      await api.checkHealth();
-      setBackendOnline(true);
-    } catch {
-      setBackendOnline(false);
-    }
-  };
-
   useEffect(() => {
+    const checkServer = () =>
+      api.checkHealth().then(() => setBackendOnline(true), () => setBackendOnline(false));
     checkServer();
     const interval = setInterval(checkServer, 10000);
     return () => clearInterval(interval);
@@ -60,83 +72,82 @@ export const App: React.FC = () => {
 
   // 2. Fetch Garment Catalog
   useEffect(() => {
-    const loadGarments = async () => {
-      try {
-        const items = await api.getGarments();
+    api.getGarments().then(
+      (items) => {
         setGarments(items);
-        if (items.length > 0 && !selectedGarment) {
-          setSelectedGarment(items[0]); // Select first garment by default
-        }
-      } catch (err: any) {
-        console.warn('Failed to load catalog:', err.message);
-      }
-    };
-    loadGarments();
+        setSelectedGarment((current) => current ?? items[0] ?? null); // Select first garment by default
+      },
+      (err: unknown) => console.warn('Failed to load catalog:', messageOf(err, 'unknown error')),
+    );
   }, []);
 
-  // 3. Update Parametric Silhouette (Debounced on Measurement Change)
-  const fetchSilhouette = useCallback(async (m: BodyMeasurements) => {
-    setSilhouetteLoading(true);
-    try {
-      const res = await api.generateSilhouette(m);
-      setSilhouetteData(res);
-      setAppError(null);
-    } catch (err: any) {
-      setAppError(err.message || 'Failed to generate silhouette');
-    } finally {
-      setSilhouetteLoading(false);
-    }
-  }, []);
-
+  // 3. Update Parametric Silhouette (debounced; stale requests are cancelled)
   useEffect(() => {
-    const debounceTimer = setTimeout(() => {
-      fetchSilhouette(measurements);
-    }, 150);
-    return () => clearTimeout(debounceTimer);
-  }, [measurements, fetchSilhouette]);
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      setSilhouetteLoading(true);
+      try {
+        setSilhouetteData(await api.generateSilhouette(measurements, controller.signal));
+        setAppError(null);
+      } catch (err) {
+        if (!isAbortError(err)) setAppError(messageOf(err, 'Failed to generate silhouette'));
+      } finally {
+        if (!controller.signal.aborted) setSilhouetteLoading(false);
+      }
+    }, SILHOUETTE_DEBOUNCE_MS);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [measurements]);
 
-  // 4. Run Virtual Try-On (TPS Deformation)
-  const handleExecuteTryOn = async (
-    fitStyle: 'slim' | 'regular' | 'relaxed',
-    warpSmoothness: number
-  ) => {
-    if (!selectedGarment) return;
+  // 4. Live Virtual Try-On (TPS Deformation) while the fitting room is open
+  useEffect(() => {
+    if (!tryOnActive || !selectedGarment) return;
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      const bodyKey = JSON.stringify(measurements);
+      const cached = silhouetteImageCache.current?.key === bodyKey ? silhouetteImageCache.current : null;
+      try {
+        const res = await api.executeTryOn({
+          measurements,
+          garment_id: selectedGarment.id,
+          size: selectedSize ?? undefined,
+          warp_smoothness: smoothness,
+          fit_style: fitStyle,
+          include_silhouette: !cached,
+        }, controller.signal);
+        if (res.silhouette_image) silhouetteImageCache.current = { key: bodyKey, image: res.silhouette_image };
+        setTryOnResult({ ...res, silhouette_image: res.silhouette_image ?? cached?.image ?? null });
+        setAppError(null);
+      } catch (err) {
+        if (!isAbortError(err)) setAppError(messageOf(err, 'Failed to execute virtual try-on'));
+      } finally {
+        if (!controller.signal.aborted) setSettledTryOnKey(tryOnKey);
+      }
+    }, TRY_ON_DEBOUNCE_MS);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [tryOnActive, tryOnKey, selectedGarment, selectedSize, fitStyle, smoothness, measurements]);
 
-    setTryOnLoading(true);
-    setAppError(null);
+  const handleSelectGarment = (garment: Garment) => {
+    setSelectedGarment(garment);
+    setSelectedSize(null); // Start from the recommended size of the new garment
+  };
 
-    try {
-      const isCustom = selectedGarment.id.startsWith('custom_');
-      const req = {
-        measurements,
-        garment_id: isCustom ? undefined : selectedGarment.id,
-        custom_image_base64: isCustom ? selectedGarment.image_data : undefined,
-        warp_smoothness: warpSmoothness,
-        fit_style: fitStyle,
-      };
-
-      const res = await api.executeTryOn(req);
-      setTryOnResult(res);
-    } catch (err: any) {
-      setAppError(err.message || 'Failed to execute virtual try-on');
-    } finally {
-      setTryOnLoading(false);
-    }
+  const handleUploadCustom = (garment: Garment) => {
+    setCustomGarment(garment);
+    handleSelectGarment(garment);
   };
 
   // Reset to default
   const handleReset = () => {
-    setMeasurements({
-      height: 180.0,
-      chest_circ: 102.0,
-      waist_circ: 82.0,
-      hip_circ: 98.0,
-      shoulder_width: 46.0,
-      arm_length: 64.0,
-      torso_length: 57.0,
-      gender_presentation: 'masculine',
-    });
-    setTryOnResult(null);
+    setMeasurements(DEFAULT_MEASUREMENTS);
+    setFitStyle('regular');
+    setSmoothness(DEFAULT_SMOOTHNESS);
+    setSelectedSize(null);
   };
 
   return (
@@ -150,14 +161,9 @@ export const App: React.FC = () => {
 
       {/* Error Notification (If any) */}
       {appError && (
-        <div style={{ maxWidth: 1320, margin: '1rem auto 0', padding: '0.85rem 1.25rem', background: '#fef2f2', border: '1px solid #fecaca', borderRadius: 'var(--radius-md)', color: '#b91c1c', fontSize: '0.88rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <div className="app-error" role="alert">
           <span>{appError}</span>
-          <button
-            onClick={() => setAppError(null)}
-            style={{ background: 'none', border: 'none', color: '#b91c1c', cursor: 'pointer', fontWeight: 700 }}
-          >
-            ✕
-          </button>
+          <button onClick={() => setAppError(null)} aria-label="Dismiss error">✕</button>
         </div>
       )}
 
@@ -193,8 +199,8 @@ export const App: React.FC = () => {
             garments={garments}
             selectedGarment={selectedGarment}
             customGarment={customGarment}
-            onSelectGarment={setSelectedGarment}
-            onUploadCustom={setCustomGarment}
+            onSelectGarment={handleSelectGarment}
+            onUploadCustom={handleUploadCustom}
             onProceedToFitting={() => setActiveTab('fitting')}
           />
         )}
@@ -206,7 +212,13 @@ export const App: React.FC = () => {
             selectedGarment={selectedGarment}
             tryOnResult={tryOnResult}
             isLoading={tryOnLoading}
-            onExecuteTryOn={handleExecuteTryOn}
+            fitStyle={fitStyle}
+            onFitStyleChange={setFitStyle}
+            smoothness={smoothness}
+            onSmoothnessChange={setSmoothness}
+            selectedSize={selectedSize}
+            onSizeChange={setSelectedSize}
+            onRefresh={() => setRefreshToken((n) => n + 1)}
             onReset={handleReset}
             onBackToMeasurements={() => setActiveTab('measurements')}
             onBackToGarments={() => setActiveTab('garments')}

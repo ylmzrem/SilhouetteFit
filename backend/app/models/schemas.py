@@ -131,13 +131,18 @@ class GarmentInfo(BaseModel):
     """
     id: str
     name: str
-    category: str  # tshirt, sweater, shirt
+    category: str  # tshirt, sweater, shirt, dress, pants, skirt
     category_label: str = Field(default="", description="Category display label")
-    category_tr: Optional[str] = Field(default="", description="Category display label alias")
     description: str
     image_path: str
     control_points: Dict[str, List[float]]
     color_hex: Optional[str] = "#3b82f6"
+    size_chart: Dict[str, Dict[str, float]] = Field(
+        default_factory=dict, description="Garment measurements (cm) per size label"
+    )
+
+
+FIT_STYLES = ("slim", "regular", "relaxed")
 
 
 class TryOnRequest(BaseModel):
@@ -145,21 +150,52 @@ class TryOnRequest(BaseModel):
     Virtual try-on request model.
     """
     measurements: BodyMeasurements
-    garment_id: Optional[str] = None
-    custom_image_base64: Optional[str] = None
+    garment_id: Optional[str] = Field(default=None, description="Catalog id or the id returned by /garments/upload")
+    custom_image_base64: Optional[str] = Field(default=None, description="Ad-hoc garment image (prefer uploading once)")
+    custom_category: str = Field(default="tshirt", description="Category of custom_image_base64")
+    size: Optional[str] = Field(default=None, description="Size label to try; defaults to the recommended size")
     warp_smoothness: float = Field(default=0.001, ge=0.00001, le=0.1, description="TPS smoothness coefficient (lambda)")
     fit_style: str = Field(default="regular", description="Fit preference: slim, regular, relaxed")
+    include_garment_layer: bool = Field(default=False, description="Also return the warped garment layer on its own")
+    include_silhouette: bool = Field(
+        default=True, description="Return the silhouette image; clients that cached it for these measurements can skip it"
+    )
+
+    @field_validator("fit_style")
+    @classmethod
+    def validate_fit_style(cls, v: str) -> str:
+        if v not in FIT_STYLES:
+            raise ValueError(f"Invalid fit style: '{v}'. Allowed values: {', '.join(FIT_STYLES)}")
+        return v
+
+
+class ZoneFit(BaseModel):
+    """Fit of one garment zone (girth, sleeve or length) against the body."""
+    zone: str
+    label: str
+    status: str = Field(description="tight, snug, good, loose (girth) or short, good, long (lengths)")
+    garment_cm: float
+    body_cm: float = Field(description="Body measurement, or the ideal length for length zones")
+    ease_cm: float = Field(description="Garment minus body (cm); negative means stretched")
+
+
+class SizeOption(BaseModel):
+    size: str
+    score: float = Field(description="Weighted squared deviation from the target ease; lower is better")
+    verdict: str
 
 
 class FitAnalysis(BaseModel):
     """
-    Proportion analysis between body measurements and garment pattern.
+    Zone-by-zone comparison of the garment's size chart with the body measurements.
     """
-    chest_fit_ratio: float
-    waist_fit_ratio: float
-    fit_verdict: str  # "Slim Fit", "Regular Fit", "Relaxed Fit"
+    fit_verdict: str  # "Slim Fit", "Regular Fit", "Relaxed Fit", "Too Tight", "Oversized"
     summary: str = Field(default="", description="Textual summary of the fit analysis")
-    summary_tr: Optional[str] = Field(default="", description="Textual summary alias")
+    recommended_size: str
+    selected_size: str
+    has_size_chart: bool
+    zones: List[ZoneFit]
+    sizes: List[SizeOption]
 
 
 class TryOnResponse(BaseModel):
@@ -167,9 +203,11 @@ class TryOnResponse(BaseModel):
     Virtual try-on result response model.
     """
     success: bool
+    category: str
     result_image: str = Field(description="Result try-on composite image (Base64 PNG)")
-    silhouette_image: str = Field(description="Body silhouette image only (Base64 PNG)")
-    garment_warped: str = Field(description="Warped garment image only (Base64 PNG)")
+    silhouette_image: Optional[str] = Field(default=None, description="Body silhouette image only (Base64 PNG)")
+    fit_map_image: str = Field(description="Garment tinted by per-zone fit status (Base64 PNG)")
+    garment_warped: Optional[str] = Field(default=None, description="Warped garment layer, if requested")
     fit_analysis: FitAnalysis
     disclaimer: str = (
         "The SilhouetteFit visualization is a geometric approximation obtained using "

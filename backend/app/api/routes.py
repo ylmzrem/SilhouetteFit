@@ -1,11 +1,15 @@
 """
 SilhouetteFit - FastAPI Route Definitions
 Endpoints for silhouette generation, garment catalog, custom upload, and TPS virtual try-on.
+
+CPU-bound handlers are plain `def` functions: FastAPI runs them in its worker
+threadpool, so image processing never blocks the event loop.
 """
 
+import logging
+
 from fastapi import APIRouter, HTTPException, UploadFile, File, Form, status
-from typing import List, Dict, Any, Optional
-import base64
+from fastapi.concurrency import run_in_threadpool
 
 from app.models.schemas import (
     BodyMeasurements,
@@ -14,10 +18,22 @@ from app.models.schemas import (
     TryOnResponse,
 )
 from app.services.silhouette_service import SilhouetteService
-from app.services.garment_service import GarmentService
+from app.services.garment_service import GarmentService, GarmentNotFoundError
 from app.services.tps_service import TPSService
 
 router = APIRouter(prefix="/api", tags=["SilhouetteFit"])
+logger = logging.getLogger("silhouettefit")
+
+MAX_UPLOAD_BYTES = 10 * 1024 * 1024
+ALLOWED_CONTENT_TYPES = {"image/png", "image/jpeg", "image/jpg", "image/webp"}
+
+
+def _internal_error(action: str) -> HTTPException:
+    logger.exception("Unexpected error while %s", action)
+    return HTTPException(
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        detail=f"An unexpected error occurred while {action}. Please try again.",
+    )
 
 
 @router.get("/health", summary="System Health Check")
@@ -26,38 +42,33 @@ async def health_check():
     return {
         "status": "ok",
         "app": "SilhouetteFit",
-        "version": "1.0.0",
+        "version": "1.1.0",
         "message": "SilhouetteFit API and TPS engine running smoothly.",
     }
 
 
 @router.post("/silhouette", response_model=SilhouetteResponse, summary="Parametric Silhouette Generation")
-async def generate_silhouette(measurements: BodyMeasurements):
+def generate_silhouette(measurements: BodyMeasurements):
     """
     Generates a deterministic 2D vector silhouette and anatomical landmarks
     based on user body measurements (cm).
     """
     try:
-        response = SilhouetteService.get_silhouette(measurements)
-        return response
-    except Exception as e:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"An error occurred while generating silhouette: {str(e)}"
-        )
+        return SilhouetteService.get_silhouette(measurements)
+    except ValueError as ve:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(ve))
+    except Exception:
+        raise _internal_error("generating the silhouette")
 
 
 @router.get("/garments", summary="List Garment Catalog")
-async def list_garments():
-    """Lists pre-configured garment models and their control points."""
+def list_garments():
+    """Lists pre-configured garment models, their control points and size charts."""
     try:
         garments = GarmentService.list_garments()
         return {"success": True, "count": len(garments), "items": garments}
-    except Exception as e:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"An error occurred while loading garment catalog: {str(e)}"
-        )
+    except Exception:
+        raise _internal_error("loading the garment catalog")
 
 
 @router.post("/garments/upload", summary="Upload Custom Garment Image")
@@ -66,55 +77,46 @@ async def upload_garment(
     category: str = Form("tshirt")
 ):
     """
-    Accepts user-uploaded garment images (PNG, JPEG, WebP),
-    validates transparency and resolution, and automatically extracts control points.
+    Accepts user-uploaded garment images (PNG, JPEG, WebP), removes a plain
+    background when the image has no transparency, and automatically extracts
+    control points. The returned `garment_id` can be used for try-on requests.
     """
-    # 1. File size limit (Max 10 MB)
-    MAX_SIZE = 10 * 1024 * 1024
-    content = await file.read()
-    if len(content) > MAX_SIZE:
-        raise HTTPException(
-            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-            detail="Uploaded file size exceeds 10 MB limit."
-        )
-
-    # 2. File type validation
-    allowed_types = ["image/png", "image/jpeg", "image/jpg", "image/webp"]
-    if file.content_type not in allowed_types:
+    if file.content_type not in ALLOWED_CONTENT_TYPES:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Unsupported file format ({file.content_type}). Please upload PNG, JPEG, or WebP."
         )
 
+    content = await file.read(MAX_UPLOAD_BYTES + 1)
+    if len(content) > MAX_UPLOAD_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail="Uploaded file size exceeds 10 MB limit."
+        )
+
     try:
-        b64_str = base64.b64encode(content).decode("utf-8")
-        result = GarmentService.process_custom_upload(b64_str, category=category)
+        result = await run_in_threadpool(GarmentService.process_custom_upload, content, category)
         return {"success": True, "filename": file.filename, **result}
     except ValueError as ve:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(ve))
-    except Exception as e:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"An unexpected error occurred while processing image: {str(e)}"
-        )
+    except Exception:
+        raise _internal_error("processing the image")
 
 
 @router.post("/try-on", response_model=TryOnResponse, summary="Virtual Try-On and TPS Fitting")
-async def try_on(request: TryOnRequest):
+def try_on(request: TryOnRequest):
     """
     Executes Thin-Plate Spline (TPS) warping with given body measurements
-    and chosen garment to synthesize virtual fitting preview.
+    and chosen garment size to synthesize a virtual fitting preview and fit map.
     """
     try:
-        response = TPSService.execute_try_on(request)
-        return response
+        return TPSService.execute_try_on(request)
+    except GarmentNotFoundError as nf:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(nf))
     except ValueError as ve:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Try-on parameter error: {str(ve)}"
         )
-    except Exception as e:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"An error occurred during virtual try-on processing: {str(e)}"
-        )
+    except Exception:
+        raise _internal_error("processing the virtual try-on")

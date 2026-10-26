@@ -11,6 +11,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from app.api.routes import router
 
 app = FastAPI(
@@ -19,7 +20,7 @@ app = FastAPI(
         "SilhouetteFit: Centimeter-based parametric 2D body silhouette generation and "
         "Thin-Plate Spline (TPS) garment visualization engine."
     ),
-    version="1.0.0",
+    version="1.1.0",
     docs_url="/docs",
     redoc_url="/redoc",
 )
@@ -28,10 +29,11 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],  # For local development and Vite frontend
-    allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+# Base64 image payloads shrink by roughly the 33% base64 overhead
+app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=5)
 
 # Include API routes
 app.include_router(router)

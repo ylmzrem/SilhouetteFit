@@ -1,26 +1,28 @@
 """
 SilhouetteFit - Virtual Try-On and TPS Fitting Service
-Combines parametric silhouette, garment control points, and Thin-Plate Spline (TPS)
-engine to produce real-time virtual try-on output.
+Combines parametric silhouette, garment control points, size chart fit analysis
+and the Thin-Plate Spline (TPS) engine to produce real-time virtual try-on output.
 """
 
 import time
-import numpy as np
-from typing import Dict, Any
 
 from app.models.schemas import TryOnRequest, TryOnResponse, FitAnalysis
 from app.services.silhouette_service import SilhouetteService
-from app.services.garment_service import GarmentService
+from app.services.garment_service import GarmentService, decode_base64_image
+from app.vision.background import remove_background
 from app.vision.control_points import (
     map_garment_to_silhouette_targets,
     estimate_control_points_from_image,
 )
+from app.vision.fit import analyze_fit, body_dimensions, CATEGORIES
 from app.vision.tps import warp_image_tps
 from app.vision.compositing import (
     render_silhouette_to_rgba,
+    silhouette_png_base64,
     composite_garment_over_silhouette,
+    fit_zone_labels,
+    render_fit_map,
     rgba_to_base64_png,
-    base64_to_rgba_image,
 )
 
 
@@ -30,93 +32,82 @@ class TPSService:
     @classmethod
     def execute_try_on(cls, req: TryOnRequest) -> TryOnResponse:
         start_time = time.perf_counter()
+        canvas = (SilhouetteService.CANVAS_HEIGHT, SilhouetteService.CANVAS_WIDTH)
 
         m = req.measurements
-        # 1. Compute silhouette landmarks
+        # 1. Compute silhouette landmarks and body sizes
         landmarks = SilhouetteService.calculate_landmarks(m)
+        body = body_dimensions(m, landmarks)
 
-        # 2. Retrieve garment image and control points
-        if req.custom_image_base64:
-            garment_rgba = base64_to_rgba_image(req.custom_image_base64)
-            category = "tshirt"
+        # 2. Retrieve garment image, control points and size chart
+        if req.garment_id:
+            garment_rgba, src_points, category, size_chart = GarmentService.get_garment(req.garment_id)
+        elif req.custom_image_base64:
+            category = req.custom_category if req.custom_category in CATEGORIES else "tshirt"
+            garment_rgba, _ = remove_background(decode_base64_image(req.custom_image_base64))
             src_points = estimate_control_points_from_image(garment_rgba, category=category)
-        elif req.garment_id:
-            garment_rgba, src_points, category = GarmentService.get_garment_rgba(req.garment_id)
+            size_chart = {}
         else:
             # Default to first catalog garment
-            garment_rgba, src_points, category = GarmentService.get_garment_rgba("tshirt_white")
+            garment_rgba, src_points, category, size_chart = GarmentService.get_garment("tshirt_white")
 
-        # 3. Map control points (src_points -> target landmarks)
-        src_arr, dst_arr = map_garment_to_silhouette_targets(
+        # 3. Size recommendation and zone-by-zone fit analysis
+        fit = analyze_fit(size_chart, category, body, req.fit_style, req.size)
+
+        # 4. Map control points (src_points -> target landmarks for the chosen size)
+        src_arr, dst_arr, targets = map_garment_to_silhouette_targets(
             garment_src_points=src_points,
             silhouette_landmarks=landmarks,
             garment_category=category,
-            fit_style=req.fit_style,
+            garment_dims=fit["garment_dims"],
+            body=body,
         )
 
-        # 4. Apply TPS Warping (Inverse mapping)
+        # 5. Apply TPS Warping (Inverse mapping)
         warped_garment_rgba = warp_image_tps(
             src_img_rgba=garment_rgba,
             src_points=src_arr,
             dst_points=dst_arr,
-            output_shape=(SilhouetteService.CANVAS_HEIGHT, SilhouetteService.CANVAS_WIDTH),
+            output_shape=canvas,
             regularization=req.warp_smoothness,
             bounding_box_margin=30,
         )
 
-        # 5. Render silhouette background
-        silhouette_rgba = render_silhouette_to_rgba(
-            landmarks=landmarks,
-            canvas_shape=(SilhouetteService.CANVAS_HEIGHT, SilhouetteService.CANVAS_WIDTH),
-        )
-
-        # 6. Composite layers
+        # 6. Composite layers over the (cached) silhouette background
+        silhouette_rgba = render_silhouette_to_rgba(landmarks=landmarks, canvas_shape=canvas)
         composite_rgba = composite_garment_over_silhouette(
             silhouette_rgba=silhouette_rgba,
             garment_warped_rgba=warped_garment_rgba,
             feather_radius=1,
         )
 
-        # 7. Pattern and fit analysis (Fit Metrics)
-        # Expansion/contraction ratios at chest and waist
-        src_chest_w = abs(src_points["armpit_right"][0] - src_points["armpit_left"][0])
-        dst_chest_w = abs(landmarks["armpit_right"][0] - landmarks["armpit_left"][0])
-        chest_ratio = round(dst_chest_w / max(src_chest_w, 1.0), 2)
-
-        src_waist_w = abs(src_points["waist_right"][0] - src_points["waist_left"][0])
-        dst_waist_w = abs(landmarks["waist_right"][0] - landmarks["waist_left"][0])
-        waist_ratio = round(dst_waist_w / max(src_waist_w, 1.0), 2)
-
-        if chest_ratio > 1.15:
-            verdict = "Slim Fit"
-            summary = f"Your chest measurement ({m.chest_circ:.0f} cm) produces a close-fitting, athletic drape with this garment pattern."
-        elif chest_ratio < 0.88:
-            verdict = "Relaxed Fit"
-            summary = f"Your chest and waist measurements ({m.chest_circ:.0f} cm / {m.waist_circ:.0f} cm) provide a loose, relaxed drape relative to this garment pattern."
-        else:
-            verdict = "Regular Fit"
-            summary = f"Your measurements ({m.chest_circ:.0f} cm chest, {m.waist_circ:.0f} cm waist) offer a well-balanced and natural match with standard sizing."
+        # 7. Fit map: garment zones tinted by their fit status
+        labels, names = fit_zone_labels(canvas, landmarks, targets, fit["family"])
+        fit_map_rgba = render_fit_map(
+            composite_rgba, warped_garment_rgba, labels, names,
+            {zone["zone"]: zone["status"] for zone in fit["zones"]},
+        )
 
         fit_analysis = FitAnalysis(
-            chest_fit_ratio=chest_ratio,
-            waist_fit_ratio=waist_ratio,
-            fit_verdict=verdict,
-            summary=summary,
-            summary_tr=summary,
+            fit_verdict=fit["fit_verdict"],
+            summary=fit["summary"],
+            recommended_size=fit["recommended_size"],
+            selected_size=fit["selected_size"],
+            has_size_chart=fit["has_size_chart"],
+            zones=fit["zones"],
+            sizes=fit["sizes"],
         )
 
         # 8. Prepare Base64 PNG outputs
-        result_b64 = rgba_to_base64_png(composite_rgba)
-        silhouette_b64 = rgba_to_base64_png(silhouette_rgba)
-        warped_b64 = rgba_to_base64_png(warped_garment_rgba)
-
-        elapsed_ms = round((time.perf_counter() - start_time) * 1000.0, 1)
-
-        return TryOnResponse(
+        response = TryOnResponse(
             success=True,
-            result_image=result_b64,
-            silhouette_image=silhouette_b64,
-            garment_warped=warped_b64,
+            category=category,
+            result_image=rgba_to_base64_png(composite_rgba),
+            silhouette_image=silhouette_png_base64(landmarks, canvas) if req.include_silhouette else None,
+            fit_map_image=rgba_to_base64_png(fit_map_rgba),
+            garment_warped=rgba_to_base64_png(warped_garment_rgba) if req.include_garment_layer else None,
             fit_analysis=fit_analysis,
-            execution_time_ms=elapsed_ms,
+            execution_time_ms=0.0,
         )
+        response.execution_time_ms = round((time.perf_counter() - start_time) * 1000.0, 1)
+        return response

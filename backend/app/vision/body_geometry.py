@@ -60,12 +60,26 @@ def mirrored_outline(start: Point, segments: List[Command], cx: float) -> BodyPa
     return BodyPath(commands)
 
 
+def limb_radii(lm: Dict[str, Point]) -> Dict[str, float]:
+    """Limb half-widths scale with the figure and body build, rather than fixed 6px bones."""
+    cx, top = lm["head_top"]
+    unit = (lm["foot_right"][1] - top) / 860.0
+    build = float(np.clip((lm["hip_right"][0] - cx) / (86 * unit), 0.78, 1.35))
+    return {
+        "unit": unit,
+        "upper": 25 * unit * build, "elbow": 18 * unit * build,
+        "forearm": 21 * unit * build, "wrist": 11 * unit * build,
+        "knee": 19 * unit * build, "calf": 26 * unit * build, "ankle": 11 * unit * build,
+    }
+
+
 def build_body_paths(lm: Dict[str, Point]) -> Dict[str, BodyPath]:
     """Create a relaxed front view with rounded joints, hands, calves and feet."""
     cx, top = lm["head_top"]
     chin_y = lm["chin"][1]
     height = lm["foot_right"][1] - top
-    unit = height / 860.0
+    radii = limb_radii(lm)
+    unit = radii["unit"]
     head_h = chin_y - top
     head_r = lm["head_right"][0] - cx
     neck_r = lm["neck_right"][0] - cx
@@ -81,15 +95,9 @@ def build_body_paths(lm: Dict[str, Point]) -> Dict[str, BodyPath]:
     ankle_x, ankle_y = lm["ankle_right"]
     floor_y = lm["foot_right"][1]
 
-    # Limb widths scale with the figure and body build, rather than fixed 6px bones.
-    build = np.clip((hip_x - cx) / (86 * unit), 0.78, 1.35)
-    upper_r = 25 * unit * build
-    elbow_r = 18 * unit * build
-    forearm_r = 21 * unit * build
-    wrist_r = 11 * unit * build
-    knee_r = 19 * unit * build
-    calf_r = 26 * unit * build
-    ankle_r = 11 * unit * build
+    upper_r, elbow_r, forearm_r, wrist_r = (
+        radii["upper"], radii["elbow"], radii["forearm"], radii["wrist"])
+    knee_r, calf_r, ankle_r = radii["knee"], radii["calf"], radii["ankle"]
     hand_h = height * 0.085
     forearm_x = elbow_x + (wrist_x - elbow_x) * 0.35
     forearm_y = elbow_y + (wrist_y - elbow_y) * 0.35

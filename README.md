@@ -24,7 +24,7 @@ Rather than relying on heavy, computationally prohibitive 3D mesh simulations, S
 - **NumPy & SciPy**: Matrix solver for Thin-Plate Spline equations using the 2D radial basis function $U(r) = r^2 \ln(r)$
 - **OpenCV (`opencv-python`)**: Inverse warping (`cv2.remap`), bicubic interpolation, and morphological contour analysis
 - **Pillow (PIL)**: Transparent (RGBA) image processing, dynamic asset synthesis, and Base64 encoding
-- **pytest & httpx**: 21 automated unit and integration tests covering mathematical invariants and API contracts
+- **pytest & httpx**: 65 automated unit and integration tests covering mathematical invariants, size recommendation, background removal and API contracts
 
 ### 2. Frontend (User Interface & Vector Graphics)
 - **React 19 + TypeScript**: Type-safe reactive component architecture
@@ -67,6 +67,24 @@ Here, $\lambda = 10^{-4}$ is the Tikhonov regularization parameter, preventing m
 ### 3. Inverse Warping and Alpha Compositing
 Because forward warping can produce holes and pixel gaps, **inverse warping** is employed: for every destination canvas coordinate $(u, v)$, its source image coordinate $f^{-1}(u, v)$ is calculated and resampled with `cv2.remap` using bicubic interpolation. The garment is then composited onto the silhouette via the **Porter-Duff Over** operator with boundary anti-aliasing and subtle contact drop shadows.
 
+### 4. Size Charts, Ease and the Fit Map
+Every catalog garment carries a size chart in centimeters (girths, shoulder width, sleeve and length). For each zone the **ease** is the garment measurement minus the body measurement. It is compared with a target ease for the chosen fit preference (slim / regular / relaxed) and classified as *tight* (garment smaller than the body), *snug*, *on target* or *loose*. Lengths are classified as *short*, *on target* or *long*. The size with the lowest weighted squared deviation is recommended, and any other size can be tried.
+
+The selected size also drives the TPS targets. Excess girth widens the garment's worn outline by $\max(0, G - C) / 2.4$ (cm, frontal width), the length places the hem, and the sleeve length places the cuff along the arm. A larger size therefore drapes wider and longer. The **fit map** tints each garment zone by its status (red = tight, amber = snug/short, green = on target, blue = loose/long).
+
+### 5. Garment Categories
+T-shirts, sweaters, shirts, **trousers**, **skirts** and **dresses** each have their own control-point layout (e.g. waistband, crotch, inner/outer knee and hem points for trousers). Design proportions such as skirt flare, trouser leg width or dress strap width are carried over from the garment image.
+
+### 6. Custom Uploads and Background Removal
+Uploaded photos without transparency go through automatic background removal: a border color model in CIELAB seeds **OpenCV GrabCut**, and the mask is cleaned morphologically and feathered. Control points are then measured row by row on the garment mask (for example, the crotch is the first row where the centre column is empty). The processed garment is kept on the server, so try-on requests refer to it by id instead of re-sending the image.
+
+### 7. Performance
+- TPS is solved on a 4-px lattice and expanded with exact separable bilinear interpolation (sub-pixel error, ~16× fewer kernel evaluations).
+- The silhouette raster and its PNG are cached per body, and compositing only processes the garment's bounding box.
+- PNGs use `compress_level=3` instead of `optimize=True` (~4× faster), and JSON responses are gzip-compressed.
+- CPU-bound endpoints run in FastAPI's threadpool. The frontend debounces input, cancels stale requests with `AbortController`, and skips the silhouette image when it already has it.
+- A warm try-on takes **~130–170 ms** server time (previously ~700–1000 ms).
+
 ---
 
 ## 📁 Project File Structure
@@ -80,7 +98,7 @@ capstone SilhouetteFit/
 ├── backend/                       # Python FastAPI Backend
 │   ├── app/
 │   │   ├── api/
-│   │   │   └── routes.py          # /api/health, /api/silhouette, /api/garments, /api/try-on
+│   │   │   └── routes.py          # /api/health, /api/silhouette, /api/garments(/upload), /api/try-on
 │   │   ├── models/
 │   │   │   └── schemas.py         # Pydantic v2 data models and validators
 │   │   ├── services/
@@ -89,15 +107,21 @@ capstone SilhouetteFit/
 │   │   │   └── garment_service.py # Garment catalog & custom upload handler
 │   │   └── vision/
 │   │       ├── tps.py             # Thin-Plate Spline solver & inverse warping
-│   │       ├── control_points.py  # Landmark point estimator and matcher
-│   │       └── compositing.py     # Alpha blending, shadows, and base64 encoders
+│   │       ├── control_points.py  # Per-category control points, size-driven targets
+│   │       ├── fit.py             # Size chart evaluation and size recommendation
+│   │       ├── background.py      # GrabCut background removal for uploads
+│   │       ├── body_geometry.py   # Shared Bézier body outline and limb widths
+│   │       └── compositing.py     # Alpha blending, shadows, fit map, base64 encoders
 │   ├── assets/
-│   │   └── garments/              # Transparent PNG garments and catalog.json
+│   │   └── garments/              # Transparent PNG garments and catalog.json (with size charts)
 │   ├── tests/                     # Automated pytest suite
 │   │   ├── test_measurements.py   # Measurement validation and bounds tests
 │   │   ├── test_silhouette.py     # Silhouette and proportion scaling tests
-│   │   ├── test_tps.py            # TPS mathematical invariant tests
-│   │   ├── test_garment.py        # Catalog loading and landmark matching tests
+│   │   ├── test_body_geometry.py  # Body outline geometry tests
+│   │   ├── test_tps.py            # TPS mathematical invariant and coarse-grid accuracy tests
+│   │   ├── test_garment.py        # Catalog, per-category landmarks and size-driven targets
+│   │   ├── test_fit.py            # Ease classification and size recommendation tests
+│   │   ├── test_background.py     # Background removal accuracy tests
 │   │   └── test_api.py            # API endpoint integration tests
 │   ├── create_demo_garments.py    # Sample garment synthesis script
 │   ├── requirements.txt           # Python dependencies
@@ -111,8 +135,10 @@ capstone SilhouetteFit/
     │   │   ├── HeroSection.tsx    # Landing page and "Launch Virtual Fitting" CTA
     │   │   ├── MeasurementForm.tsx# Centimeter slider form and sizing presets
     │   │   ├── SilhouetteViewer.tsx# Live SVG silhouette and anatomical guides
-    │   │   ├── GarmentGallery.tsx # Garment collection and custom image upload
-    │   │   ├── FittingRoom.tsx    # Virtual fitting, side-by-side view, and PNG export
+    │   │   ├── GarmentGallery.tsx # Garment collection, category filters and custom upload
+    │   │   ├── FittingRoom.tsx    # Live fitting, size picker, view modes and PNG export
+    │   │   ├── CompareSlider.tsx  # Before / after comparison slider
+    │   │   ├── FitReport.tsx      # Zone-by-zone fit table and fit map legend
     │   │   └── TechnicalInfo.tsx  # Mathematical formulations and architecture report
     │   ├── services/
     │   │   └── api.ts             # Backend REST client
@@ -192,13 +218,14 @@ $env:PYTHONPATH='backend'; python -m pytest backend/tests -v
 ```
 
 **Test Coverage:**
-- `test_api.py`: System health check, root route, silhouette API, 422 validation, garment listing, and TPS try-on integration (**6 tests PASSED**)
-- `test_garment.py`: Catalog loading, landmark point estimation from image, silhouette landmark mapping (**3 tests PASSED**)
-- `test_measurements.py`: Default and custom measurement validations, height/chest bounds checks, style validations (**5 tests PASSED**)
-- `test_silhouette.py`: Anatomical landmark generation, height and chest proportional scaling, SVG synthesis (**3 tests PASSED**)
-- `test_tps.py`: $U(r)$ radial basis function, identity mapping, affine translation, inverse warping, and RGBA output (**4 tests PASSED**)
+- `test_api.py`: Health, silhouette, catalog, try-on for every garment category, size override, 404/422 handling, upload with background removal and upload validation
+- `test_garment.py`: Catalog control points per category, larger sizes draping wider/longer, lower-body targets staying on the body, trouser and skirt landmark estimation
+- `test_fit.py`: Ease classification, recommendation growing with chest size, fit preference shifting the size, garments without a size chart
+- `test_background.py`: Mask accuracy (IoU > 0.95) on light, dark and colored backgrounds; transparent images left untouched
+- `test_tps.py`: $U(r)$ radial basis function, identity mapping, affine translation, inverse warping, coarse-grid accuracy
+- `test_measurements.py`, `test_silhouette.py`, `test_body_geometry.py`: Measurement validation, proportional scaling and outline geometry
 
-> **Result:** **21 passed in ~0.85s (100% Success)**
+> **Result:** **65 passed**
 
 ### 2. Frontend Build and TypeScript Verification
 ```powershell
@@ -214,10 +241,12 @@ npm run build
 1. **"Unable to connect to server" Notification:**
    - Verify that the FastAPI backend is running: visiting `http://127.0.0.1:8000/api/health` should return `{"status": "ok"}`.
 2. **Garment Upload Issues:**
-   - Ensure your uploaded file is in PNG, JPEG, or WebP format and under 10 MB. Transparent PNG images provide the highest visual fidelity.
+   - Ensure your uploaded file is in PNG, JPEG, or WebP format and under 10 MB. Plain backgrounds are removed automatically; busy or low-contrast backgrounds work best as transparent PNGs.
+   - Uploaded garments are kept in server memory. If the backend restarts, upload the image again.
 3. **Port Conflicts (If Port 8000 or 5173 is occupied):**
    - For backend: `python -m uvicorn main:app --port 8001`
    - For frontend: `npm run dev -- --port 5174`
+   - Point the frontend at a non-default backend with `VITE_API_URL`, e.g. `$env:VITE_API_URL='http://127.0.0.1:8001/api'; npm run dev`
 
 ---
 

@@ -4,7 +4,6 @@
     "name": "Classic White T-Shirt",
     "category": "tshirt",
     "category_label": "T-Shirt",
-    "category_tr": "T-Shirt",
     "description": "Breathable 100% cotton fabric with a timeless crew neck cut.",
     "image_file": "tshirt_white.png",
     "color_hex": "#f1f5f9",
@@ -69,6 +68,56 @@
         525.0,
         280.0
       ]
+    },
+    "size_chart": {
+      "XS": {
+        "shoulder": 41,
+        "chest": 92,
+        "waist": 88,
+        "hip": 92,
+        "sleeve": 19,
+        "length": 68
+      },
+      "S": {
+        "shoulder": 43,
+        "chest": 98,
+        "waist": 94,
+        "hip": 98,
+        "sleeve": 20,
+        "length": 70
+      },
+      "M": {
+        "shoulder": 45,
+        "chest": 104,
+        "waist": 100,
+        "hip": 104,
+        "sleeve": 21,
+        "length": 72
+      },
+      "L": {
+        "shoulder": 47,
+        "chest": 110,
+        "waist": 106,
+        "hip": 110,
+        "sleeve": 22,
+        "length": 74
+      },
+      "XL": {
+        "shoulder": 49,
+        "chest": 116,
+        "waist": 112,
+        "hip": 116,
+        "sleeve": 23,
+        "length": 76
+      },
+      "XXL": {
+        "shoulder": 51,
+        "chest": 122,
+        "waist": 118,
+        "hip": 122,
+        "sleeve": 24,
+        "length": 78
+      }
     }
   },
   "sweater_navy": {
@@ -76,7 +125,6 @@
     "name": "Navy Relaxed Sweater",
     "category": "sweater",
     "category_label": "Sweater / Sweatshirt",
-    "category_tr": "Sweater / Sweatshirt",
     "description": "Ribbed cuff details and a relaxed drape, ideal for cooler days.",
     "image_file": "sweater_navy.png",
     "color_hex": "#1e293b",
@@ -141,6 +189,56 @@
         540.0,
         560.0
       ]
+    },
+    "size_chart": {
+      "XS": {
+        "shoulder": 44,
+        "chest": 100,
+        "waist": 94,
+        "hip": 96,
+        "sleeve": 61,
+        "length": 66
+      },
+      "S": {
+        "shoulder": 46,
+        "chest": 106,
+        "waist": 100,
+        "hip": 102,
+        "sleeve": 62,
+        "length": 68
+      },
+      "M": {
+        "shoulder": 48,
+        "chest": 112,
+        "waist": 106,
+        "hip": 108,
+        "sleeve": 63,
+        "length": 70
+      },
+      "L": {
+        "shoulder": 50,
+        "chest": 118,
+        "waist": 112,
+        "hip": 114,
+        "sleeve": 64,
+        "length": 72
+      },
+      "XL": {
+        "shoulder": 52,
+        "chest": 124,
+        "waist": 118,
+        "hip": 120,
+        "sleeve": 65,
+        "length": 74
+      },
+      "XXL": {
+        "shoulder": 54,
+        "chest": 130,
+        "waist": 124,
+        "hip": 126,
+        "sleeve": 66,
+        "length": 76
+      }
     }
   },
   "shirt_oxford": {
@@ -148,22 +246,21 @@
     "name": "Light Blue Oxford Shirt",
     "category": "shirt",
     "category_label": "Oxford Shirt",
-    "category_tr": "Oxford Shirt",
     "description": "Classic button-down collar with pearl button accents, suitable for both office and casual wear.",
     "image_file": "shirt_oxford.png",
     "color_hex": "#93c5fd",
     "control_points": {
       "collar_center": [
         300.0,
-        155.0
+        90.0
       ],
       "collar_left": [
         240.0,
-        135.0
+        70.0
       ],
       "collar_right": [
         360.0,
-        135.0
+        70.0
       ],
       "shoulder_left": [
         65.0,
@@ -213,6 +310,56 @@
         525.0,
         540.0
       ]
+    },
+    "size_chart": {
+      "XS": {
+        "shoulder": 42,
+        "chest": 96,
+        "waist": 90,
+        "hip": 94,
+        "sleeve": 62,
+        "length": 74
+      },
+      "S": {
+        "shoulder": 44,
+        "chest": 102,
+        "waist": 96,
+        "hip": 100,
+        "sleeve": 63,
+        "length": 76
+      },
+      "M": {
+        "shoulder": 46,
+        "chest": 108,
+        "waist": 102,
+        "hip": 106,
+        "sleeve": 64,
+        "length": 78
+      },
+      "L": {
+        "shoulder": 48,
+        "chest": 114,
+        "waist": 108,
+        "hip": 112,
+        "sleeve": 65,
+        "length": 80
+      },
+      "XL": {
+        "shoulder": 50,
+        "chest": 120,
+        "waist": 114,
+        "hip": 118,
+        "sleeve": 66,
+        "length": 82
+      },
+      "XXL": {
+        "shoulder": 52,
+        "chest": 126,
+        "waist": 120,
+        "hip": 124,
+        "sleeve": 67,
+        "length": 84
+      }
     }
   },
   "tshirt_emerald": {
@@ -220,7 +367,6 @@
     "name": "Emerald Green Casual T-Shirt",
     "category": "tshirt",
     "category_label": "T-Shirt",
-    "category_tr": "T-Shirt",
     "description": "Organically dyed combed cotton with a modern, dynamic look.",
     "image_file": "tshirt_emerald.png",
     "color_hex": "#059669",
@@ -285,6 +431,432 @@
         525.0,
         280.0
       ]
+    },
+    "size_chart": {
+      "XS": {
+        "shoulder": 41,
+        "chest": 92,
+        "waist": 88,
+        "hip": 92,
+        "sleeve": 19,
+        "length": 68
+      },
+      "S": {
+        "shoulder": 43,
+        "chest": 98,
+        "waist": 94,
+        "hip": 98,
+        "sleeve": 20,
+        "length": 70
+      },
+      "M": {
+        "shoulder": 45,
+        "chest": 104,
+        "waist": 100,
+        "hip": 104,
+        "sleeve": 21,
+        "length": 72
+      },
+      "L": {
+        "shoulder": 47,
+        "chest": 110,
+        "waist": 106,
+        "hip": 110,
+        "sleeve": 22,
+        "length": 74
+      },
+      "XL": {
+        "shoulder": 49,
+        "chest": 116,
+        "waist": 112,
+        "hip": 116,
+        "sleeve": 23,
+        "length": 76
+      },
+      "XXL": {
+        "shoulder": 51,
+        "chest": 122,
+        "waist": 118,
+        "hip": 122,
+        "sleeve": 24,
+        "length": 78
+      }
+    }
+  },
+  "pants_chino": {
+    "id": "pants_chino",
+    "name": "Stone Straight Chino",
+    "category": "pants",
+    "category_label": "Trousers",
+    "description": "Straight-leg cotton twill chino with a mid rise and pressed creases.",
+    "image_file": "pants_chino.png",
+    "color_hex": "#c2aa80",
+    "control_points": {
+      "waist_left": [
+        170.0,
+        40.0
+      ],
+      "waist_right": [
+        430.0,
+        40.0
+      ],
+      "waist_center": [
+        300.0,
+        42.0
+      ],
+      "hip_left": [
+        150.0,
+        200.0
+      ],
+      "hip_right": [
+        450.0,
+        200.0
+      ],
+      "crotch": [
+        300.0,
+        330.0
+      ],
+      "knee_left_outer": [
+        165.0,
+        590.0
+      ],
+      "knee_left_inner": [
+        285.0,
+        590.0
+      ],
+      "knee_right_inner": [
+        315.0,
+        590.0
+      ],
+      "knee_right_outer": [
+        435.0,
+        590.0
+      ],
+      "hem_left_outer": [
+        175.0,
+        866.0
+      ],
+      "hem_left_inner": [
+        280.0,
+        866.0
+      ],
+      "hem_right_inner": [
+        320.0,
+        866.0
+      ],
+      "hem_right_outer": [
+        425.0,
+        866.0
+      ]
+    },
+    "size_chart": {
+      "28": {
+        "waist": 71.1,
+        "hip": 95.1,
+        "length": 81.0
+      },
+      "30": {
+        "waist": 76.2,
+        "hip": 100.2,
+        "length": 81.0
+      },
+      "32": {
+        "waist": 81.3,
+        "hip": 105.3,
+        "length": 81.0
+      },
+      "34": {
+        "waist": 86.4,
+        "hip": 110.4,
+        "length": 81.0
+      },
+      "36": {
+        "waist": 91.4,
+        "hip": 115.4,
+        "length": 81.0
+      },
+      "38": {
+        "waist": 96.5,
+        "hip": 120.5,
+        "length": 81.0
+      }
+    }
+  },
+  "pants_denim": {
+    "id": "pants_denim",
+    "name": "Dark Indigo Jeans",
+    "category": "pants",
+    "category_label": "Trousers",
+    "description": "Five-pocket denim with contrast stitching and a classic straight leg.",
+    "image_file": "pants_denim.png",
+    "color_hex": "#283a5c",
+    "control_points": {
+      "waist_left": [
+        170.0,
+        40.0
+      ],
+      "waist_right": [
+        430.0,
+        40.0
+      ],
+      "waist_center": [
+        300.0,
+        42.0
+      ],
+      "hip_left": [
+        150.0,
+        200.0
+      ],
+      "hip_right": [
+        450.0,
+        200.0
+      ],
+      "crotch": [
+        300.0,
+        330.0
+      ],
+      "knee_left_outer": [
+        165.0,
+        590.0
+      ],
+      "knee_left_inner": [
+        285.0,
+        590.0
+      ],
+      "knee_right_inner": [
+        315.0,
+        590.0
+      ],
+      "knee_right_outer": [
+        435.0,
+        590.0
+      ],
+      "hem_left_outer": [
+        175.0,
+        866.0
+      ],
+      "hem_left_inner": [
+        280.0,
+        866.0
+      ],
+      "hem_right_inner": [
+        320.0,
+        866.0
+      ],
+      "hem_right_outer": [
+        425.0,
+        866.0
+      ]
+    },
+    "size_chart": {
+      "28": {
+        "waist": 71.1,
+        "hip": 91.1,
+        "length": 81.0
+      },
+      "30": {
+        "waist": 76.2,
+        "hip": 96.2,
+        "length": 81.0
+      },
+      "32": {
+        "waist": 81.3,
+        "hip": 101.3,
+        "length": 81.0
+      },
+      "34": {
+        "waist": 86.4,
+        "hip": 106.4,
+        "length": 81.0
+      },
+      "36": {
+        "waist": 91.4,
+        "hip": 111.4,
+        "length": 81.0
+      },
+      "38": {
+        "waist": 96.5,
+        "hip": 116.5,
+        "length": 81.0
+      }
+    }
+  },
+  "skirt_burgundy": {
+    "id": "skirt_burgundy",
+    "name": "Burgundy A-Line Midi Skirt",
+    "category": "skirt",
+    "category_label": "Skirt",
+    "description": "Softly pleated A-line silhouette that sits at the natural waist.",
+    "image_file": "skirt_burgundy.png",
+    "color_hex": "#801e3c",
+    "control_points": {
+      "waist_left": [
+        200.0,
+        35.0
+      ],
+      "waist_right": [
+        400.0,
+        35.0
+      ],
+      "waist_center": [
+        300.0,
+        37.0
+      ],
+      "hip_left": [
+        165.0,
+        170.0
+      ],
+      "hip_right": [
+        435.0,
+        170.0
+      ],
+      "hem_left": [
+        82.0,
+        588.0
+      ],
+      "hem_right": [
+        518.0,
+        588.0
+      ],
+      "hem_center": [
+        300.0,
+        604.0
+      ]
+    },
+    "size_chart": {
+      "XS": {
+        "waist": 62,
+        "hip": 90,
+        "length": 62
+      },
+      "S": {
+        "waist": 67,
+        "hip": 95,
+        "length": 63
+      },
+      "M": {
+        "waist": 72,
+        "hip": 100,
+        "length": 64
+      },
+      "L": {
+        "waist": 77,
+        "hip": 105,
+        "length": 65
+      },
+      "XL": {
+        "waist": 82,
+        "hip": 110,
+        "length": 66
+      }
+    }
+  },
+  "dress_teal": {
+    "id": "dress_teal",
+    "name": "Teal Fit & Flare Dress",
+    "category": "dress",
+    "category_label": "Dress",
+    "description": "Sleeveless bodice with a defined waist seam and a flowing knee-length skirt.",
+    "image_file": "dress_teal.png",
+    "color_hex": "#0e7490",
+    "control_points": {
+      "collar_center": [
+        300.0,
+        92.0
+      ],
+      "collar_left": [
+        250.0,
+        15.0
+      ],
+      "collar_right": [
+        350.0,
+        15.0
+      ],
+      "shoulder_left": [
+        205.0,
+        20.0
+      ],
+      "shoulder_right": [
+        395.0,
+        20.0
+      ],
+      "armpit_left": [
+        190.0,
+        165.0
+      ],
+      "armpit_right": [
+        410.0,
+        165.0
+      ],
+      "chest_center": [
+        300.0,
+        200.0
+      ],
+      "waist_left": [
+        215.0,
+        360.0
+      ],
+      "waist_right": [
+        385.0,
+        360.0
+      ],
+      "hip_left": [
+        185.0,
+        500.0
+      ],
+      "hip_right": [
+        415.0,
+        500.0
+      ],
+      "hem_left": [
+        97.0,
+        963.0
+      ],
+      "hem_right": [
+        503.0,
+        963.0
+      ],
+      "hem_center": [
+        300.0,
+        983.0
+      ]
+    },
+    "size_chart": {
+      "XS": {
+        "shoulder": 35.0,
+        "chest": 86,
+        "waist": 70,
+        "hip": 94,
+        "length": 103
+      },
+      "S": {
+        "shoulder": 36.5,
+        "chest": 91,
+        "waist": 75,
+        "hip": 99,
+        "length": 104
+      },
+      "M": {
+        "shoulder": 38.0,
+        "chest": 96,
+        "waist": 80,
+        "hip": 104,
+        "length": 105
+      },
+      "L": {
+        "shoulder": 39.5,
+        "chest": 101,
+        "waist": 85,
+        "hip": 109,
+        "length": 106
+      },
+      "XL": {
+        "shoulder": 41.0,
+        "chest": 106,
+        "waist": 90,
+        "hip": 114,
+        "length": 107
+      }
     }
   }
 }

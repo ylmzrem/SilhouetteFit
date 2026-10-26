@@ -6,19 +6,53 @@ anti-aliasing, and subtle contact drop shadows.
 
 import io
 import base64
+from functools import lru_cache
 import numpy as np
 import cv2
 from PIL import Image
 from typing import Tuple, Dict
+
+from app.vision.body_geometry import build_body_paths, build_body_details
+
+PNG_COMPRESS_LEVEL = 3  # ~4x faster than optimize=True for a few percent larger files
 
 
 def render_silhouette_to_rgba(
     landmarks: Dict[str, Tuple[float, float]],
     canvas_shape: Tuple[int, int] = (1000, 800)
 ) -> np.ndarray:
-    """Rasterize the same smooth body paths as the live SVG, at 2x resolution."""
-    from app.vision.body_geometry import build_body_paths, build_body_details
+    """
+    Rasterize the same smooth body paths as the live SVG, at 2x resolution.
+    Cached per body: changing only the garment, size or fit style reuses the raster.
+    The returned array is read-only; copy it before drawing on it.
+    """
+    return _render_silhouette_cached(tuple(sorted(landmarks.items())), tuple(canvas_shape))
 
+
+def silhouette_png_base64(
+    landmarks: Dict[str, Tuple[float, float]],
+    canvas_shape: Tuple[int, int] = (1000, 800)
+) -> str:
+    """Base64 PNG of the silhouette, encoded once per body."""
+    return _encode_silhouette_cached(tuple(sorted(landmarks.items())), tuple(canvas_shape))
+
+
+@lru_cache(maxsize=32)
+def _encode_silhouette_cached(landmark_items: tuple, canvas_shape: Tuple[int, int]) -> str:
+    return rgba_to_base64_png(_render_silhouette_cached(landmark_items, canvas_shape))
+
+
+@lru_cache(maxsize=32)
+def _render_silhouette_cached(landmark_items: tuple, canvas_shape: Tuple[int, int]) -> np.ndarray:
+    image = _render_silhouette(dict(landmark_items), canvas_shape)
+    image.setflags(write=False)
+    return image
+
+
+def _render_silhouette(
+    landmarks: Dict[str, Tuple[float, float]],
+    canvas_shape: Tuple[int, int],
+) -> np.ndarray:
     h, w = canvas_shape
     supersampling = 2
     hh, ww = h * supersampling, w * supersampling
@@ -71,38 +105,122 @@ def composite_garment_over_silhouette(
 ) -> np.ndarray:
     """
     Composites warped garment over silhouette with smooth alpha blending and drop shadow.
+    Only the garment's bounding box (plus the shadow's reach) is processed.
     """
-    h, w = silhouette_rgba.shape[:2]
     result = silhouette_rgba.copy()
+    region = garment_region(garment_warped_rgba, margin=24)
+    if region is None:
+        return result
+    rows, cols = region
+    bg = result[rows, cols].astype(np.float32)
+    fg = garment_warped_rgba[rows, cols].astype(np.float32)
 
     # Garment alpha mask
-    garment_alpha = garment_warped_rgba[:, :, 3].astype(np.float32) / 255.0
+    garment_alpha = fg[:, :, 3] / 255.0
 
     # Anti-aliasing feathering
     if feather_radius > 0:
         kernel_size = feather_radius * 2 + 1
         garment_alpha = cv2.GaussianBlur(garment_alpha, (kernel_size, kernel_size), 0)
 
-    # Drop shadow layer
-    shadow_mask = cv2.GaussianBlur(garment_alpha, (21, 21), 0)
-    shadow_layer = np.zeros_like(silhouette_rgba, dtype=np.float32)
-    shadow_layer[:, :, :3] = 15.0  # Dark neutral shadow
-    shadow_layer[:, :, 3] = shadow_mask * 90.0
-
-    # Blend shadow onto background
-    bg = result.astype(np.float32)
-    s_alpha = shadow_layer[:, :, 3:] / 255.0
-    bg[:, :, :3] = bg[:, :, :3] * (1.0 - s_alpha) + shadow_layer[:, :, :3] * s_alpha
+    # Blend a dark neutral drop shadow onto the background
+    s_alpha = (cv2.GaussianBlur(garment_alpha, (21, 21), 0) * (90.0 / 255.0))[:, :, np.newaxis]
+    bg[:, :, :3] = bg[:, :, :3] * (1.0 - s_alpha) + 15.0 * s_alpha
 
     # Composite garment onto shadow + silhouette via Porter-Duff Over
-    fg = garment_warped_rgba.astype(np.float32)
     alpha = garment_alpha[:, :, np.newaxis]
-
     out_rgb = fg[:, :, :3] * alpha + bg[:, :, :3] * (1.0 - alpha)
     out_a = np.clip((fg[:, :, 3:] * alpha + bg[:, :, 3:] * (1.0 - alpha)), 0, 255)
 
-    composite = np.dstack([out_rgb, out_a]).astype(np.uint8)
-    return composite
+    result[rows, cols] = np.dstack([out_rgb, out_a]).astype(np.uint8)
+    return result
+
+
+def garment_region(garment_rgba: np.ndarray, margin: int = 0):
+    """(row slice, column slice) bounding the visible garment pixels, or None if empty."""
+    visible = garment_rgba[:, :, 3] > 0
+    ys, xs = np.flatnonzero(visible.any(axis=1)), np.flatnonzero(visible.any(axis=0))
+    if ys.size == 0:
+        return None
+    h, w = visible.shape
+    return (slice(max(0, ys[0] - margin), min(h, ys[-1] + margin + 1)),
+            slice(max(0, xs[0] - margin), min(w, xs[-1] + margin + 1)))
+
+
+# Fit map colours: red = tight, amber = snug/short, green = on target, blue = loose/long.
+STATUS_COLORS = {
+    "tight": (239, 68, 68), "snug": (245, 158, 11), "good": (16, 185, 129),
+    "loose": (59, 130, 246), "short": (245, 158, 11), "long": (99, 102, 241),
+}
+NEUTRAL_COLOR = (148, 163, 184)
+
+
+def fit_zone_labels(
+    shape: Tuple[int, int],
+    landmarks: Dict[str, Tuple[float, float]],
+    targets: Dict[str, Tuple[float, float]],
+    family: str,
+) -> Tuple[np.ndarray, list]:
+    """Assigns every canvas pixel to the garment zone it belongs to (index into the returned names)."""
+    names = ["neutral", "shoulder", "chest", "waist", "hip", "sleeve", "length"]
+    idx = {name: i for i, name in enumerate(names)}
+    h, w = shape
+    y = np.arange(h, dtype=np.float32)[:, np.newaxis]
+    dx = np.abs(np.arange(w, dtype=np.float32)[np.newaxis, :] - landmarks["head_top"][0])
+    lm = landmarks
+    labels = np.zeros((h, w), dtype=np.uint8)
+
+    def band(upper, zone):
+        labels[np.broadcast_to(y < upper, labels.shape) & (labels == 0)] = idx[zone]
+
+    if family in ("top", "dress"):
+        shoulder_y, armpit_y = targets["shoulder_left"][1], targets["armpit_left"][1]
+        hem_y = targets["hem_left"][1]
+        band(armpit_y - (armpit_y - shoulder_y) * 0.35, "shoulder")
+        band((lm["chest_center"][1] + lm["waist_center"][1]) / 2, "chest")
+        band((lm["waist_center"][1] + lm["hip_center"][1]) / 2, "waist")
+        band(lm["crotch"][1] + 10 if family == "dress" else h, "hip")
+        band(h, "length")
+        sleeve = (dx > targets["armpit_right"][0] - lm["head_top"][0] + 6) & \
+            (y > shoulder_y + (armpit_y - shoulder_y) * 0.3) & (family == "top")
+        labels[sleeve] = idx["sleeve"]
+        labels[np.broadcast_to(y > hem_y - 18, labels.shape) & ~sleeve] = idx["length"]
+    elif family == "pants":
+        rise_y, hem_y = targets["waist_center"][1], targets["hem_left_outer"][1]
+        band(rise_y + (lm["hip_center"][1] - rise_y) * 0.4, "waist")
+        band(lm["crotch"][1] + 12, "hip")
+        labels[np.broadcast_to(y > hem_y - 22, labels.shape)] = idx["length"]
+    else:  # skirt
+        band_y, hip_y, hem_y = targets["waist_center"][1], lm["hip_center"][1], targets["hem_left"][1]
+        band(band_y + (hip_y - band_y) * 0.4, "waist")
+        band(hip_y + (hem_y - hip_y) * 0.35, "hip")
+        labels[np.broadcast_to(y > hem_y - 22, labels.shape)] = idx["length"]
+    return labels, names
+
+
+def render_fit_map(
+    composite_rgba: np.ndarray,
+    garment_warped_rgba: np.ndarray,
+    zone_labels: np.ndarray,
+    zone_names: list,
+    zone_status: Dict[str, str],
+) -> np.ndarray:
+    """Tints each garment zone by its fit status while keeping the fabric's shading visible."""
+    lut = np.array([STATUS_COLORS.get(zone_status.get(name, ""), NEUTRAL_COLOR) for name in zone_names],
+                   dtype=np.float32)
+    result = composite_rgba.astype(np.float32)
+    result[:, :, :3] = result[:, :, :3] * 0.55 + 255.0 * 0.45  # fade the body so colours stand out
+    region = garment_region(garment_warped_rgba)
+    if region is not None:
+        rows, cols = region
+        garment = garment_warped_rgba[rows, cols].astype(np.float32)
+        # Median filtering keeps seams and folds but drops fabric grain, so the map compresses well.
+        luminance = cv2.cvtColor(np.ascontiguousarray(garment_warped_rgba[rows, cols, :3]), cv2.COLOR_RGB2GRAY)
+        shade = cv2.medianBlur(luminance, 5).astype(np.float32)[:, :, np.newaxis] / 255.0
+        tint = lut[zone_labels[rows, cols]] * (0.72 + 0.28 * shade)
+        alpha = garment[:, :, 3:] / 255.0
+        result[rows, cols, :3] = tint * alpha + result[rows, cols, :3] * (1.0 - alpha)
+    return np.clip(result, 0, 255).astype(np.uint8)
 
 
 def rgba_to_base64_png(img_rgba: np.ndarray) -> str:
@@ -111,7 +229,7 @@ def rgba_to_base64_png(img_rgba: np.ndarray) -> str:
     """
     pil_img = Image.fromarray(img_rgba)
     buffer = io.BytesIO()
-    pil_img.save(buffer, format="PNG", optimize=True)
+    pil_img.save(buffer, format="PNG", compress_level=PNG_COMPRESS_LEVEL)
     b64_str = base64.b64encode(buffer.getvalue()).decode("utf-8")
     return f"data:image/png;base64,{b64_str}"
 
