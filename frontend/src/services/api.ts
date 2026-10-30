@@ -7,7 +7,7 @@ import type {
   UploadResponse,
 } from '../types';
 
-const API_BASE_URL: string = import.meta.env.VITE_API_URL ?? 'http://127.0.0.1:8000/api';
+const API_BASE_URL: string = import.meta.env.VITE_API_URL ?? '/api';
 
 /** Error carrying the HTTP status, so callers can react to e.g. 404 differently. */
 export class ApiError extends Error {
