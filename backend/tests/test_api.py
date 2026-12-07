@@ -2,9 +2,14 @@
 SilhouetteFit - API Endpoints Integration Tests
 """
 
+import base64
+import io
+
 import numpy as np
 import pytest
 from fastapi.testclient import TestClient
+from PIL import Image
+from app.services.garment_service import GarmentService
 from main import app
 
 client = TestClient(app)
@@ -152,6 +157,53 @@ def test_api_upload_removes_background_and_tries_on():
     try_on = client.post("/api/try-on", json={"measurements": MEASUREMENTS, "garment_id": data["garment_id"]})
     assert try_on.status_code == 200
     assert try_on.json()["fit_analysis"]["has_size_chart"] is False
+
+
+def test_dress_upload_deskews_both_directions_and_preserves_v_neck():
+    rgba, _, _, _ = GarmentService.get_garment("dress_teal")
+    dress = Image.fromarray(rgba)
+    measurements = dict(height=180, shoulder_width=39, chest_circ=90, waist_circ=82, hip_circ=98,
+                        arm_length=64, torso_length=57, gender_presentation="feminine")
+    options = {"measurements": measurements, "include_garment_layer": True}
+    masks = {}
+    for angle in (0, 26, -26):
+        rotated = dress.rotate(angle, expand=True, resample=Image.Resampling.BICUBIC)
+        photo = Image.new("RGBA", rotated.size, "#f7f7f7")
+        photo.alpha_composite(rotated)
+        file = io.BytesIO()
+        photo.convert("RGB").save(file, format="PNG")
+        uploaded = client.post("/api/garments/upload", data={"category": "dress"},
+                               files={"file": ("dress.png", file.getvalue(), "image/png")})
+        assert uploaded.status_code == 200
+        details = uploaded.json()
+        points = details["control_points"]
+        assert abs(points["collar_left"][1] - points["collar_right"][1]) <= 3
+        assert points["collar_center"][1] - points["collar_left"][1] > 45
+        assert {"collar_left_mid", "collar_right_mid"} <= points.keys()
+
+        result = client.post("/api/try-on", json={**options, "garment_id": details["garment_id"]})
+        assert result.status_code == 200
+        layer = result.json()["garment_warped"]
+        image = Image.open(io.BytesIO(base64.b64decode(layer.split(",", 1)[1])))
+        masks[angle] = np.asarray(image)[:, :, 3] > 128
+        edge = masks[angle][:, 360:441]
+        assert edge.any(axis=0).all()
+        top = edge.argmax(axis=0)
+        assert top[40] - top.min() >= 38  # V tip is well below both corners in the actual result.
+
+        if angle == 26:
+            inline = client.post("/api/try-on", json={
+                **options, "custom_category": "dress",
+                "custom_image_base64": base64.b64encode(file.getvalue()).decode("ascii"),
+            })
+            assert inline.status_code == 200
+            inline_data = base64.b64decode(inline.json()["garment_warped"].split(",", 1)[1])
+            inline_mask = np.asarray(Image.open(io.BytesIO(inline_data)))[:, :, 3] > 128
+            assert np.count_nonzero(inline_mask ^ masks[angle]) < masks[angle].sum() * 0.01
+
+    for angle in (26, -26):
+        similarity = (masks[0] & masks[angle]).sum() / (masks[0] | masks[angle]).sum()
+        assert similarity >= 0.96
 
 
 def test_api_upload_validation():

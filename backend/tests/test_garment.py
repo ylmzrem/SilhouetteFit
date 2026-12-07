@@ -7,6 +7,7 @@ import pytest
 from app.services.garment_service import GarmentService
 from app.vision.control_points import (
     KEYS_BY_FAMILY,
+    V_NECK_KEYS,
     estimate_control_points_from_image,
     map_garment_to_silhouette_targets,
 )
@@ -61,6 +62,24 @@ def test_mapping_to_silhouette():
     assert src_arr.shape == dst_arr.shape
     assert src_arr.shape[0] >= 10
     assert targets["shoulder_left"][0] < targets["shoulder_right"][0]
+
+
+def test_catalog_dress_preserves_the_v_neck_geometry():
+    _, source, _, _ = GarmentService.get_garment("dress_teal")
+    _, (_, _, target) = _targets_for("dress_teal")
+    src = np.asarray([source[key] for key in V_NECK_KEYS])
+    dst = np.asarray([target[key] for key in V_NECK_KEYS])
+    scale = np.ptp(dst[:, 0]) / np.ptp(src[:, 0])
+    np.testing.assert_allclose(dst - dst[2], (src - src[2]) * scale)
+    assert dst[2, 1] < target["chest_center"][1]
+
+
+def test_straight_neckline_does_not_get_v_anchors():
+    dress = np.zeros((420, 260, 4), dtype=np.uint8)
+    dress[15:405, 50:210] = (30, 130, 150, 255)
+    points = estimate_control_points_from_image(dress, category="dress")
+    assert "collar_left_mid" not in points
+    assert "collar_right_mid" not in points
 
 
 def test_larger_size_drapes_wider_and_longer():

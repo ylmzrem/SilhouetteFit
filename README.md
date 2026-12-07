@@ -71,7 +71,7 @@ The selected size also drives the TPS targets. Excess girth widens the garment's
 T-shirts, sweaters, shirts, **trousers**, **skirts** and **dresses** each have their own control-point layout (e.g. waistband, crotch, inner/outer knee and hem points for trousers). Design proportions such as skirt flare, trouser leg width or dress strap width are carried over from the garment image.
 
 ### 6. Custom Uploads and Background Removal
-Uploaded photos without transparency go through automatic background removal: a border color model in CIELAB seeds **OpenCV GrabCut**, and the mask is cleaned morphologically and feathered. Control points are then measured row by row on the garment mask (for example, the crotch is the first row where the centre column is empty). The processed garment is kept on the server, so try-on requests refer to it by id instead of re-sending the image.
+Uploaded photos without transparency go through automatic background removal: a border color model in CIELAB seeds **OpenCV GrabCut**, and the mask is cleaned morphologically and feathered. For front-view dresses, a dominant silhouette and bilateral symmetry can establish an upright axis before landmark detection. The dress is rotated when the mask supports a confident correction. A detected V neckline keeps the relative positions of its corners, edge points, and tip as it is fitted to the shoulders. The processed garment is kept on the server, so try-on requests refer to it by id instead of re-sending the image.
 
 ### 7. Performance
 - TPS is solved on a 4-px lattice and expanded with exact separable bilinear interpolation (sub-pixel error, ~16× fewer kernel evaluations).

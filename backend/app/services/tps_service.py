@@ -9,11 +9,7 @@ import time
 from app.models.schemas import TryOnRequest, TryOnResponse, FitAnalysis
 from app.services.silhouette_service import SilhouetteService
 from app.services.garment_service import GarmentService, decode_base64_image
-from app.vision.background import remove_background
-from app.vision.control_points import (
-    map_garment_to_silhouette_targets,
-    estimate_control_points_from_image,
-)
+from app.vision.control_points import map_garment_to_silhouette_targets
 from app.vision.fit import analyze_fit, body_dimensions, CATEGORIES
 from app.vision.tps import warp_image_tps
 from app.vision.compositing import (
@@ -44,8 +40,8 @@ class TPSService:
             garment_rgba, src_points, category, size_chart = GarmentService.get_garment(req.garment_id)
         elif req.custom_image_base64:
             category = req.custom_category if req.custom_category in CATEGORIES else "tshirt"
-            garment_rgba, _ = remove_background(decode_base64_image(req.custom_image_base64))
-            src_points = estimate_control_points_from_image(garment_rgba, category=category)
+            prepared = GarmentService.prepare_garment_image(decode_base64_image(req.custom_image_base64), category)
+            garment_rgba, src_points = prepared["image"], prepared["control_points"]
             size_chart = {}
         else:
             # Default to first catalog garment
