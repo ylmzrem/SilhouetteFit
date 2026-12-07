@@ -85,6 +85,51 @@ def test_measurement_changes_affect_the_rendered_waist():
     assert widths[1] > widths[0] * 1.5
 
 
+@pytest.mark.parametrize(("profile", "shoulder"), [("masculine", 43), ("feminine", 39)])
+def test_torso_outline_honors_actually_measured_widths(profile, shoulder):
+    m = BodyMeasurements(
+        height=180, shoulder_width=shoulder, chest_circ=90, waist_circ=82, hip_circ=98,
+        chest_width=31, waist_width=28, hip_width=35, arm_length=64, torso_length=57,
+        gender_presentation=profile,
+    )
+    lm = SilhouetteService.calculate_landmarks(m)
+    points = build_body_paths(lm)["body"].sample()
+    scale = 860 / m.height
+    for section in ("chest", "waist", "hip"):
+        left, right = lm[f"{section}_left"], lm[f"{section}_right"]
+        assert right[0] - left[0] == pytest.approx(getattr(m, f"{section}_width") * scale, abs=0.02)
+        assert np.any(np.all(np.isclose(points, right), axis=1))
+        assert np.any(np.all(np.isclose(points, left), axis=1))
+    assert lm["shoulder_right"][0] - lm["shoulder_left"][0] == pytest.approx(shoulder * scale, abs=0.02)
+    assert lm["deltoid_right"][0] > lm["shoulder_right"][0]
+
+
+def test_profile_changes_estimated_torso_while_keeping_shoulders_as_measured():
+    measures = BodyMeasurements(height=180, shoulder_width=43, chest_circ=90, waist_circ=82, hip_circ=98)
+    male = SilhouetteService.calculate_landmarks(measures.model_copy(update={"gender_presentation": "masculine"}))
+    female = SilhouetteService.calculate_landmarks(measures.model_copy(update={"gender_presentation": "feminine"}))
+    assert male["shoulder_right"][0] == female["shoulder_right"][0]
+    assert male["chest_right"][1] < female["chest_right"][1]
+    assert male["hip_right"][0] < female["hip_right"][0]
+
+
+def test_depth_and_circumference_recover_circular_section_width():
+    m = BodyMeasurements(height=180, waist_circ=math.pi * 30, waist_depth=30)
+    lm = SilhouetteService.calculate_landmarks(m)
+    actual = (lm["waist_right"][0] - lm["waist_left"][0]) * m.height / 860
+    assert actual == pytest.approx(30, abs=0.005)
+
+
+def test_arm_clearance_from_wide_chest_preserves_arm_length():
+    m = BodyMeasurements(
+        height=150, shoulder_width=33, chest_circ=125, chest_width=46, arm_length=48,
+        gender_presentation="masculine",
+    )
+    lm = SilhouetteService.calculate_landmarks(m)
+    shoulder, elbow, wrist = (lm[f"{joint}_right"] for joint in ("shoulder", "elbow", "wrist"))
+    assert math.dist(shoulder, elbow) + math.dist(elbow, wrist) == pytest.approx(m.arm_length * 860 / m.height, abs=0.04)
+
+
 def test_svg_is_valid_with_one_complete_toggleable_guide_layer():
     svg = ET.fromstring(SilhouetteService.get_silhouette(BodyMeasurements()).svg)
     ns = {"svg": "http://www.w3.org/2000/svg"}

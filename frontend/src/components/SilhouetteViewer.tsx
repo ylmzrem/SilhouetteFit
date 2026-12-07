@@ -24,7 +24,7 @@ export const SilhouetteViewer: React.FC<SilhouetteViewerProps> = ({
             Live Parametric Body Silhouette (2D)
           </span>
           <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-            Dynamically rescales as measurements change
+            Front widths use your measurements or reference estimates.
           </span>
         </div>
 

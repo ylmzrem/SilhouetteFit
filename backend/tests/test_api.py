@@ -49,6 +49,16 @@ def test_api_silhouette_invalid():
     assert res.status_code == 422  # Pydantic validation error
 
 
+@pytest.mark.parametrize(("route", "payload"), [
+    ("/api/silhouette", {"waist_circ": 82, "waist_depth": 42}),
+    ("/api/try-on", {"measurements": {"chest_circ": 90, "chest_width": 40, "chest_depth": 28}}),
+])
+def test_api_rejects_incompatible_section_measurements(route, payload):
+    res = client.post(route, json=payload)
+    assert res.status_code == 422
+    assert res.json()["detail"][0]["type"] == "torso_section"
+
+
 def test_api_garments_list():
     res = client.get("/api/garments")
     assert res.status_code == 200

@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import Dict, List, Tuple
 
 import numpy as np
+from scipy.interpolate import PchipInterpolator
 
 Point = Tuple[float, float]
 Command = Tuple[str, Tuple[Point, ...]]
@@ -61,16 +62,37 @@ def mirrored_outline(start: Point, segments: List[Command], cx: float) -> BodyPa
 
 
 def limb_radii(lm: Dict[str, Point]) -> Dict[str, float]:
-    """Limb half-widths scale with the figure and body build, rather than fixed 6px bones."""
+    """Scale leg thickness with stance and keep arm thickness independent of the hips."""
     cx, top = lm["head_top"]
     unit = (lm["foot_right"][1] - top) / 860.0
-    build = float(np.clip((lm["hip_right"][0] - cx) / (86 * unit), 0.78, 1.35))
+    leg_build = float(np.clip((lm["knee_right"][0] - cx) / (86 * 0.51 * unit), 0.78, 1.35))
     return {
         "unit": unit,
-        "upper": 25 * unit * build, "elbow": 18 * unit * build,
-        "forearm": 21 * unit * build, "wrist": 11 * unit * build,
-        "knee": 19 * unit * build, "calf": 26 * unit * build, "ankle": 11 * unit * build,
+        "upper": 25 * unit, "elbow": 18 * unit,
+        "forearm": 21 * unit, "wrist": 11 * unit,
+        "knee": 19 * unit * leg_build, "calf": 26 * unit * leg_build, "ankle": 11 * unit * leg_build,
     }
+
+
+def torso_segments(armpit: Point, chest: Point, waist: Point, hip: Point) -> List[Command]:
+    """Turn the side profile x(y) into cubic segments shared by both renderers."""
+    def between(p: Point, q: Point, x_fraction: float, y_fraction: float) -> Point:
+        return (p[0] + (q[0] - p[0]) * x_fraction, p[1] + (q[1] - p[1]) * y_fraction)
+
+    # Add a gradual rib-cage transition and round out into the pelvis.
+    ribcage = between(chest, waist, 0.34, 0.54)
+    upper_hip = between(waist, hip, 0.37, 0.44)
+    points = [armpit, chest, ribcage, waist, upper_hip, hip]
+    xs, ys = zip(*points)
+    slopes = PchipInterpolator(ys, xs).derivative()(ys)
+    slopes[0] = 0.0
+    slopes[-1] = 0.0  # Meet the vertical tangent of the thigh at the full hip.
+
+    segments: List[Command] = []
+    for (x0, y0), (x1, y1), m0, m1 in zip(points, points[1:], slopes, slopes[1:]):
+        dy = (y1 - y0) / 3
+        segments.append(("C", ((x0 + m0 * dy, y0 + dy), (x1 - m1 * dy, y1 - dy), (x1, y1))))
+    return segments
 
 
 def build_body_paths(lm: Dict[str, Point]) -> Dict[str, BodyPath]:
@@ -84,6 +106,8 @@ def build_body_paths(lm: Dict[str, Point]) -> Dict[str, BodyPath]:
     head_r = lm["head_right"][0] - cx
     neck_r = lm["neck_right"][0] - cx
     shoulder_x, shoulder_y = lm["shoulder_right"]
+    deltoid_x, deltoid_y = lm["deltoid_right"]
+    deltoid_offset = deltoid_x - shoulder_x
     elbow_x, elbow_y = lm["elbow_right"]
     wrist_x, wrist_y = lm["wrist_right"]
     armpit_x, armpit_y = lm["armpit_right"]
@@ -103,6 +127,7 @@ def build_body_paths(lm: Dict[str, Point]) -> Dict[str, BodyPath]:
     forearm_y = elbow_y + (wrist_y - elbow_y) * 0.35
     calf_x = knee_x + (ankle_x - knee_x) * 0.3
     calf_y = knee_y + (ankle_y - knee_y) * 0.3
+    underarm_control_x = armpit_x + float(np.clip(chest_x + 6 * unit - armpit_x, 10 * unit, upper_r))
 
     # Cranium, subtle ears and jaw. Neck overlaps the jaw so the head stays attached.
     head = mirrored_outline((cx, top), [
@@ -116,10 +141,13 @@ def build_body_paths(lm: Dict[str, Point]) -> Dict[str, BodyPath]:
     ], cx)
 
     body = mirrored_outline((cx + neck_r, chin_y - head_h * 0.12), [
-        ("C", ((cx + neck_r * 0.95, lm["neck_right"][1]),
-               (shoulder_x - upper_r * 0.8, shoulder_y - 9 * unit),
-               (shoulder_x, shoulder_y))),
-        ("C", ((shoulder_x + upper_r, shoulder_y + 2 * unit),
+        ("C", ((cx + neck_r * 0.96, lm["neck_right"][1]),
+               (shoulder_x - deltoid_offset * 0.92, shoulder_y - deltoid_offset * 0.38),
+               (shoulder_x - deltoid_offset * 0.35, shoulder_y - deltoid_offset * 0.24))),
+        ("C", ((shoulder_x + deltoid_offset * 0.30, shoulder_y - deltoid_offset * 0.08),
+               (deltoid_x, deltoid_y - deltoid_offset * 0.57),
+               (deltoid_x, deltoid_y))),
+        ("C", ((deltoid_x, deltoid_y + deltoid_offset * 0.75),
                (elbow_x + upper_r, elbow_y - upper_r),
                (elbow_x + elbow_r, elbow_y))),
         ("C", ((elbow_x + elbow_r, elbow_y + 12 * unit),
@@ -141,13 +169,9 @@ def build_body_paths(lm: Dict[str, Point]) -> Dict[str, BodyPath]:
                (forearm_x - forearm_r, forearm_y + 20 * unit),
                (elbow_x - elbow_r, elbow_y))),
         ("C", ((elbow_x - upper_r, elbow_y - upper_r),
-               (armpit_x + 10 * unit, armpit_y - 18 * unit), (armpit_x, armpit_y))),
-        ("C", ((armpit_x - 2 * unit, armpit_y + 10 * unit),
-               (chest_x, chest_y - 12 * unit), (chest_x, chest_y))),
-        ("C", ((chest_x, chest_y + (waist_y - chest_y) * 0.4),
-               (waist_x, waist_y - 22 * unit), (waist_x, waist_y))),
-        ("C", ((waist_x, waist_y + 30 * unit),
-               (hip_x, hip_y - 32 * unit), (hip_x, hip_y))),
+               (underarm_control_x, armpit_y - 18 * unit),
+               (armpit_x, armpit_y))),
+        *torso_segments((armpit_x, armpit_y), (chest_x, chest_y), (waist_x, waist_y), (hip_x, hip_y)),
         ("C", ((hip_x, hip_y + 55 * unit),
                (knee_x + knee_r, knee_y - 52 * unit), (knee_x + knee_r, knee_y))),
         ("C", ((knee_x + knee_r, knee_y + 15 * unit),

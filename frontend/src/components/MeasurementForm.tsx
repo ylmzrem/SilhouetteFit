@@ -82,6 +82,8 @@ const PRESETS: Record<string, { label: string; desc: string; values: BodyMeasure
   },
 };
 
+const TORSO_SECTIONS = [['chest', 'Chest'], ['waist', 'Waist'], ['hip', 'Hip']] as const;
+
 export const MeasurementForm: React.FC<MeasurementFormProps> = ({
   measurements,
   onChange,
@@ -89,8 +91,8 @@ export const MeasurementForm: React.FC<MeasurementFormProps> = ({
 }) => {
   const isMale = measurements.gender_presentation !== 'feminine';
 
-  const handleFieldChange = (field: keyof BodyMeasurements, val: any) => {
-    const num = typeof val === 'string' && field !== 'gender_presentation' ? parseFloat(val) || 0 : val;
+  const handleFieldChange = (field: Exclude<keyof BodyMeasurements, 'gender_presentation'>, value: string | number | undefined) => {
+    const num = typeof value === 'string' ? parseFloat(value) || 0 : value;
     onChange({
       ...measurements,
       [field]: num,
@@ -98,19 +100,7 @@ export const MeasurementForm: React.FC<MeasurementFormProps> = ({
   };
 
   const handleGenderSwitch = (gender: 'masculine' | 'feminine') => {
-    if (gender === 'masculine') {
-      onChange({
-        ...measurements,
-        gender_presentation: 'masculine',
-        shoulder_width: measurements.shoulder_width < 42 ? 46 : measurements.shoulder_width,
-      });
-    } else {
-      onChange({
-        ...measurements,
-        gender_presentation: 'feminine',
-        shoulder_width: measurements.shoulder_width > 42 ? 39 : measurements.shoulder_width,
-      });
-    }
+    onChange({ ...measurements, gender_presentation: gender });
   };
 
   const applyPreset = (key: string) => {
@@ -374,9 +364,40 @@ export const MeasurementForm: React.FC<MeasurementFormProps> = ({
                 value={measurements.torso_length || 57}
                 onChange={(e) => handleFieldChange('torso_length', e.target.value)}
               />
+              <div className="input-helper">Vertical distance from the shoulder bone tip to the fullest hip level.</div>
             </div>
           </div>
         </div>
+
+        <details style={{ marginTop: '1rem' }}>
+          <summary style={{ cursor: 'pointer', fontSize: '0.85rem', fontWeight: 700 }}>
+            Torso widths and depths (optional)
+          </summary>
+          <p className="input-helper" id="torso-dimensions-help" style={{ marginBottom: '0.75rem' }}>
+            Measure straight across or front to back at the same level as the circumference.
+            Leave blank to estimate. A measured width sets the front outline.
+          </p>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '0.75rem 1rem' }}>
+            {TORSO_SECTIONS.flatMap(([region, label]) => (['width', 'depth'] as const).map((dimension) => {
+              const field = `${region}_${dimension}` as const;
+              return (
+                <label key={field} style={{ display: 'grid', gap: '0.25rem', fontSize: '0.8rem' }}>
+                  {`${label} ${dimension} (cm)`}
+                  <input
+                    type="number"
+                    min={dimension === 'width' ? 10 : 0.1}
+                    step="0.1"
+                    value={measurements[field] ?? ''}
+                    aria-describedby="torso-dimensions-help"
+                    onChange={({ currentTarget }) => handleFieldChange(
+                      field, currentTarget.value === '' ? undefined : currentTarget.valueAsNumber,
+                    )}
+                  />
+                </label>
+              );
+            }))}
+          </div>
+        </details>
 
         {/* Action Button */}
         <div style={{ marginTop: '1.75rem', display: 'flex', justifyContent: 'flex-end', gap: '0.75rem' }}>

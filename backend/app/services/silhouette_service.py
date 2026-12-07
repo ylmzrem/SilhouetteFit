@@ -5,6 +5,7 @@ from typing import Dict, Tuple
 
 from app.models.schemas import BodyMeasurements, SilhouetteResponse
 from app.vision.body_geometry import build_body_paths, build_body_details
+from app.vision.torso import PROFILES, ellipse_perimeter, frontal_width
 
 
 class SilhouetteService:
@@ -21,24 +22,28 @@ class SilhouetteService:
         cx, floor = cls.CANVAS_WIDTH / 2, 950.0
         top = floor - height
         feminine = m.gender_presentation == "feminine"
+        profile = PROFILES[m.gender_presentation or "neutral"]
         head_h = height / 7.5
         head_r = head_h * (0.325 if feminine else 0.35)
         chin = top + head_h
         neck_r = head_h * (0.155 if feminine else 0.175)
-        shoulder_y = top + height * 0.175
+        shoulder_y = floor - height * profile.shoulder_height
         shoulder_r = m.shoulder_width * scale / 2
+        deltoid_offset = height * profile.deltoid_offset
 
-        # Circumferences are projected to frontal widths. Style does not exaggerate
-        # hips or pinch the waist; the measurements determine the actual contour.
-        chest_r = m.chest_circ / 2.82 * scale / 2
-        waist_r = m.waist_circ / 3.08 * scale / 2
-        hip_r = m.hip_circ / 2.78 * scale / 2
+        # ANSUR II compresses soft tissue for chest breadth, so use its aspect
+        # ratio as an ellipse prior instead of using the measured breadth directly.
+        chest_ratio = 1 / ellipse_perimeter(1.0, profile.chest_depth_ratio)
+        chest_r = frontal_width(m.chest_circ, m.chest_width, m.chest_depth, chest_ratio) * scale / 2
+        waist_r = frontal_width(m.waist_circ, m.waist_width, m.waist_depth, profile.waist_width_ratio) * scale / 2
+        hip_r = frontal_width(m.hip_circ, m.hip_width, m.hip_depth, profile.hip_width_ratio) * scale / 2
 
         # Bound implausible combinations so a long torso cannot invert the legs.
         torso = min(max((m.torso_length or m.height * 0.31) * scale, height * 0.24), height * 0.38)
-        armpit_y = shoulder_y + torso * 0.24
-        chest_y = shoulder_y + torso * 0.34
-        waist_y = shoulder_y + torso * 0.66
+        armpit_y = shoulder_y + torso * profile.axilla
+        armpit_r = min(chest_r * 0.96, shoulder_r + deltoid_offset * 0.65)
+        chest_y = shoulder_y + torso * profile.chest
+        waist_y = shoulder_y + torso * profile.waist
         hip_y = shoulder_y + torso
         crotch_y = hip_y + height * 0.065
         ankle_y = floor - height * 0.03
@@ -48,11 +53,27 @@ class SilhouetteService:
         # the entered arm length, with enough clearance for broader waist/hips.
         arm = (m.arm_length or m.height * 0.35) * scale
         clearance = max(chest_r, waist_r, hip_r) + height * 0.075
-        spread = min(max(height * 0.075, clearance - shoulder_r), arm * 0.65)
+        spread = min(max(height * 0.075, clearance - shoulder_r), arm * 0.80)
         upper_len, lower_len = arm * 0.52, arm * 0.48
-        upper_dx, lower_dx = spread * 0.58, spread * 0.42
+        # Set the upper-arm angle from the steepest clearance needed below the shoulder.
+        arm_clearance = 26.0
+        clearance_slope = max(
+            0.0,
+            (chest_r + arm_clearance - shoulder_r) / (chest_y - shoulder_y),
+            (waist_r + arm_clearance - shoulder_r) / (waist_y - shoulder_y),
+            (hip_r + arm_clearance - shoulder_r) / (hip_y - shoulder_y),
+        )
+        clearance_sine = clearance_slope / math.hypot(clearance_slope, 1.0)
+        hand_limit = cx - shoulder_r - 36.0
+        upper_dx = min(upper_len * 0.88, hand_limit, max(spread * 0.58, upper_len * clearance_sine))
+        lower_dx = min(spread * 0.42, hand_limit - upper_dx)
         elbow_y = shoulder_y + math.sqrt(upper_len ** 2 - upper_dx ** 2)
         wrist_y = elbow_y + math.sqrt(lower_len ** 2 - lower_dx ** 2)
+        deltoid_y = shoulder_y + min(deltoid_offset * 0.88, (elbow_y - shoulder_y) * 0.46)
+
+        # Keep leg stance tied to the existing girth estimate. A better hip
+        # width refines the trunk outline without moving the knee and ankle out.
+        stance_radius = m.hip_circ / 2.78 * scale / 2
 
         lm = {
             "head_top": (cx, top), "head_center": (cx, top + head_h * 0.48),
@@ -66,14 +87,15 @@ class SilhouetteService:
             for name, radius, y in (
                 ("neck", neck_r, chin + head_h * 0.18),
                 ("shoulder", shoulder_r, shoulder_y),
-                ("armpit", chest_r * 0.94, armpit_y),
+                ("deltoid", shoulder_r + deltoid_offset, deltoid_y),
+                ("armpit", armpit_r, armpit_y),
                 ("chest", chest_r, chest_y),
                 ("waist", waist_r, waist_y), ("hip", hip_r, hip_y),
                 ("elbow", shoulder_r + upper_dx, elbow_y),
-                ("wrist", shoulder_r + spread, wrist_y),
-                ("knee", hip_r * 0.51, knee_y),
-                ("ankle", hip_r * 0.56, ankle_y),
-                ("foot", hip_r * 0.56, floor),
+                ("wrist", shoulder_r + upper_dx + lower_dx, wrist_y),
+                ("knee", stance_radius * 0.51, knee_y),
+                ("ankle", stance_radius * 0.56, ankle_y),
+                ("foot", stance_radius * 0.56, floor),
             ):
                 lm[f"{name}_{side}"] = (cx + sign * radius, y)
         return {key: (round(x, 2), round(y, 2)) for key, (x, y) in lm.items()}
@@ -86,19 +108,20 @@ class SilhouetteService:
         )
         guides = []
         for name, label, measurement, color in (
-            ("shoulder", "Shoulder", m.shoulder_width, "#6366f1"),
-            ("chest", "Chest", m.chest_circ, "#4f46e5"),
-            ("waist", "Waist", m.waist_circ, "#8b5cf6"),
-            ("hip", "Hip", m.hip_circ, "#d946ef"),
+            ("shoulder", "Shoulder width", m.shoulder_width, "#6366f1"),
+            ("chest", "Chest circumference", m.chest_circ, "#4f46e5"),
+            ("waist", "Waist circumference", m.waist_circ, "#8b5cf6"),
+            ("hip", "Hip circumference", m.hip_circ, "#d946ef"),
         ):
             left, right = landmarks[f"{name}_left"], landmarks[f"{name}_right"]
             y = left[1]
+            label_x = min(right[0] + 34, cls.CANVAS_WIDTH - 183)
             guides.append(f'''<g class="guide-line {name}-guide">
                 <line x1="{left[0]}" y1="{y}" x2="{right[0]}" y2="{y}" stroke="{color}" stroke-width="1.5" stroke-dasharray="4 4" />
                 <circle cx="{left[0]}" cy="{y}" r="3" fill="{color}" />
                 <circle cx="{right[0]}" cy="{y}" r="3" fill="{color}" />
-                <rect x="{right[0] + 40}" y="{y - 12}" width="128" height="24" rx="6" fill="#f8fafc" stroke="#e2e8f0" />
-                <text x="{right[0] + 104}" y="{y + 4}" text-anchor="middle" fill="#475569" font-size="11" font-family="sans-serif">{label}: {measurement:.1f} cm</text>
+                <rect x="{label_x}" y="{y - 12}" width="171" height="24" rx="6" fill="#f8fafc" stroke="#e2e8f0" />
+                <text x="{label_x + 85.5}" y="{y + 4}" text-anchor="middle" fill="#475569" font-size="11" font-family="sans-serif">{label}: {measurement:.1f} cm</text>
             </g>''')
         top, floor = landmarks["head_top"][1], landmarks["foot_right"][1]
         return f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {cls.CANVAS_WIDTH} {cls.CANVAS_HEIGHT}" width="100%" height="100%" id="silhouette-svg" role="img" aria-label="Body silhouette based on your measurements">
