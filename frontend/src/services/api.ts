@@ -39,8 +39,11 @@ async function request<T>(path: string, init: RequestInit, fallback: string): Pr
   }
   if (!res.ok) {
     const data: { detail?: unknown } = await res.json().catch(() => ({}));
-    const detail = typeof data.detail === 'string'
-      ? data.detail
+    const torsoError = Array.isArray(data.detail)
+      ? data.detail.find((entry) => entry?.type === 'torso_section')?.msg
+      : undefined;
+    const detail = typeof data.detail === 'string' ? data.detail
+      : typeof torsoError === 'string' ? torsoError
       : Array.isArray(data.detail) ? 'Some values are outside the supported range.' : fallback;
     throw new ApiError(detail, res.status);
   }

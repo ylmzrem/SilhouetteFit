@@ -3,6 +3,12 @@ export interface BodyMeasurements {
   chest_circ: number;       // Chest circumference (cm)
   waist_circ: number;       // Waist circumference (cm)
   hip_circ: number;         // Hip circumference (cm)
+  chest_width?: number;    // Measured side-to-side (cm)
+  waist_width?: number;
+  hip_width?: number;
+  chest_depth?: number;    // Measured front-to-back (cm)
+  waist_depth?: number;
+  hip_depth?: number;
   shoulder_width: number;   // Shoulder width (cm)
   arm_length?: number;      // Arm length (cm, optional)
   torso_length?: number;    // Torso length (cm, optional)

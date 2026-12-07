@@ -24,6 +24,7 @@ TOP_KEYS = [
     "sleeve_left_end", "sleeve_right_end",
 ]
 DRESS_KEYS = TOP_KEYS[:10] + ["hip_left", "hip_right", "hem_left", "hem_right", "hem_center"]
+V_NECK_KEYS = ("collar_left", "collar_left_mid", "collar_center", "collar_right_mid", "collar_right")
 PANTS_KEYS = [
     "waist_left", "waist_right", "waist_center", "hip_left", "hip_right", "crotch",
     "knee_left_outer", "knee_left_inner", "knee_right_outer", "knee_right_inner",
@@ -100,6 +101,24 @@ def _upper_body_targets(lm, dims, body, grow, src) -> Dict[str, Point]:
     return targets
 
 
+def _preserve_v_neck(src: Dict[str, List[float]], targets: Dict[str, Point]) -> None:
+    """Carry the neckline to the shoulders with one scale for both axes."""
+    source = np.asarray([src[key] for key in ("shoulder_left", "shoulder_right")])
+    dest = np.asarray([targets[key] for key in ("shoulder_left", "shoulder_right")])
+    source_center, dest_center = source.mean(axis=0), dest.mean(axis=0)
+    source_span = max(float(source[1, 0] - source[0, 0]), 1.0)
+    scale = (dest[1, 0] - dest[0, 0]) / source_span
+    depth = src["collar_center"][1] - source_center[1]
+    scale = min(scale, max(0.0, targets["waist_left"][1] - dest_center[1] - 12) / max(depth, 1.0))
+    for key in V_NECK_KEYS:
+        x, y = dest_center + (np.asarray(src[key]) - source_center) * scale
+        targets[key] = (float(x), float(y))
+
+    # Keep the central fabric anchor below even a deep opening.
+    x, y = targets["chest_center"]
+    targets["chest_center"] = (x, max(y, targets["collar_center"][1] + 7))
+
+
 def build_garment_targets(
     garment_src_points: Dict[str, List[float]],
     silhouette_landmarks: Dict[str, Point],
@@ -132,6 +151,8 @@ def build_garment_targets(
             hem_y = float(np.clip(neck_y + dims["length"] * s, waist_y + 30, knee_y - 20))
             hem_half = grow(_body_half_at(lm, hem_y), "hip") + 1.0
         else:
+            if set(V_NECK_KEYS) <= src.keys():
+                _preserve_v_neck(src, targets)
             hip_half = grow(lm["hip_right"][0] - cx, "hip")
             targets["hip_left"], targets["hip_right"] = (cx - hip_half, hip_y), (cx + hip_half, hip_y)
             hem_y = float(np.clip(neck_y + dims["length"] * s, crotch_y + 20, floor_y - 30))
@@ -278,6 +299,41 @@ def _lower_body_points(mask: np.ndarray, bbox: Tuple[int, int, int, int], catego
     return points
 
 
+def _v_neck_points(mask: np.ndarray, y: int, height: int, shoulder_left: float,
+                   shoulder_right: float) -> Dict[str, List[float]]:
+    """Trace the upper garment edge and accept a notch with two straight wings."""
+    left = max(0, round(shoulder_left))
+    right = min(mask.shape[1] - 1, round(shoulder_right))
+    span = right - left
+    if span < 20:
+        return {}
+    top_panel = mask[y:y + max(1, round(height * 0.26)), left:right + 1] > 0
+    top = np.where(top_panel.any(axis=0), top_panel.argmax(axis=0), height).astype(np.float32)
+    top = cv2.medianBlur(top[None, :], 5)[0]
+    columns = np.arange(span + 1)
+    left_side = columns[(columns >= span * 0.05) & (columns <= span * 0.44)]
+    right_side = columns[(columns >= span * 0.56) & (columns <= span * 0.95)]
+    a = left_side[top[left_side] <= top[left_side].min() + 2][-1]
+    b = right_side[top[right_side] <= top[right_side].min() + 2][0]
+    if b - a < span * 0.22 or max(top[a], top[b]) > height * 0.055:
+        return {}
+
+    search = np.arange(a + round((b - a) * 0.23), b - round((b - a) * 0.23) + 1)
+    peak = top[search].max()
+    center = int(np.median(search[top[search] >= peak - 1]))
+    depth = top[center] - (top[a] + top[b]) / 2
+    if min(center - a, b - center) < 4 or depth < max(5, (b - a) * 0.12) or top[center] > height * 0.23:
+        return {}
+    for first, last in ((a, center), (center, b)):
+        indexes = np.arange(first, last + 1)
+        straight = np.linspace(top[first], top[last], len(indexes))
+        if np.quantile(np.abs(top[indexes] - straight), 0.85) > max(3, depth * 0.14):
+            return {}
+
+    notch = (a, (a + center) // 2, center, (center + b) // 2, b)
+    return {key: [float(left + col), float(y + top[col])] for key, col in zip(V_NECK_KEYS, notch)}
+
+
 def _dress_points(mask: np.ndarray, bbox: Tuple[int, int, int, int]) -> Dict[str, List[float]]:
     x, y, bw, bh = bbox
     cx = x + bw / 2.0
@@ -294,6 +350,10 @@ def _dress_points(mask: np.ndarray, bbox: Tuple[int, int, int, int]) -> Dict[str
         row_y = y + bh * frac
         left, right = _row_extent(mask, row_y, full)
         points[f"{name}_left"], points[f"{name}_right"] = [r(left), r(row_y)], [r(right), r(row_y)]
+    neckline = _v_neck_points(mask, y, bh, points["shoulder_left"][0], points["shoulder_right"][0])
+    if neckline:
+        points.update(neckline)
+        points["chest_center"][1] = max(points["chest_center"][1], neckline["collar_center"][1] + bh * 0.035)
     return points
 
 

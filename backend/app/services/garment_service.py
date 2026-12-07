@@ -20,6 +20,7 @@ from app.vision.background import remove_background
 from app.vision.control_points import estimate_control_points_from_image
 from app.vision.compositing import rgba_to_base64_png
 from app.vision.fit import CATEGORIES
+from app.vision.garment_alignment import align_dress
 
 
 ASSETS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "assets", "garments")
@@ -127,14 +128,16 @@ class GarmentService:
         h, w = img_rgba.shape[:2]
         if w < 50 or h < 50:
             raise ValueError("Uploaded image is too small (must be at least 50x50 pixels).")
+        return cls.prepare_garment_image(img_rgba, category)
 
+    @staticmethod
+    def prepare_garment_image(img_rgba: np.ndarray, category: str) -> Dict[str, Any]:
+        """Prepare an uploaded or inline image in the same landmark space."""
         img_rgba, removed = remove_background(img_rgba)
+        img_rgba = _limit_image_size(img_rgba)
+        if category == "dress":
+            img_rgba = _limit_image_size(align_dress(img_rgba))
         h, w = img_rgba.shape[:2]
-        if max(h, w) > MAX_STORED_SIDE:
-            factor = MAX_STORED_SIDE / max(h, w)
-            pil = Image.fromarray(img_rgba).resize((round(w * factor), round(h * factor)), Image.Resampling.LANCZOS)
-            img_rgba = np.array(pil)
-            h, w = img_rgba.shape[:2]
         img_rgba.setflags(write=False)
 
         return {
@@ -158,6 +161,15 @@ class GarmentService:
 
         image = prepared.pop("image")
         return {"garment_id": garment_id, "image_data": rgba_to_base64_png(image), **prepared}
+
+
+def _limit_image_size(image: np.ndarray) -> np.ndarray:
+    h, w = image.shape[:2]
+    if max(h, w) <= MAX_STORED_SIDE:
+        return image
+    factor = MAX_STORED_SIDE / max(h, w)
+    return np.array(Image.fromarray(image).resize(
+        (max(1, round(w * factor)), max(1, round(h * factor))), Image.Resampling.LANCZOS))
 
 
 @lru_cache(maxsize=64)

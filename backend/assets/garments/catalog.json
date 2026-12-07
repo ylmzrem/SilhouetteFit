@@ -772,6 +772,14 @@
         350.0,
         15.0
       ],
+      "collar_left_mid": [
+        275.0,
+        53.5
+      ],
+      "collar_right_mid": [
+        325.0,
+        53.5
+      ],
       "shoulder_left": [
         205.0,
         20.0

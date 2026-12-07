@@ -383,6 +383,7 @@ def create_dress_asset(filename: str, color_rgb: tuple):
     p = lambda x, y: [float(x), float(y)]  # noqa: E731
     return {
         "collar_center": p(cx, 92), "collar_left": p(250, 15), "collar_right": p(350, 15),
+        "collar_left_mid": p(275, 53.5), "collar_right_mid": p(325, 53.5),
         "shoulder_left": p(205, 20), "shoulder_right": p(395, 20),
         "armpit_left": p(190, 165), "armpit_right": p(410, 165), "chest_center": p(cx, 200),
         "waist_left": p(215, 360), "waist_right": p(385, 360),

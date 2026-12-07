@@ -28,27 +28,19 @@ export const TechnicalInfo: React.FC = () => {
         <div className="card-header">
           <h2 className="card-title">
             <Layers size={20} color="var(--primary-600)" />
-            1. Parametric Silhouette Modeling (From 3D Circumferences to 2D Projections)
+            1. Parametric Silhouette Modeling
           </h2>
         </div>
 
         <div className="card-body" style={{ display: 'flex', flexDirection: 'column', gap: '1rem', fontSize: '0.9rem', color: 'var(--text-secondary)', lineHeight: 1.6 }}>
           <p>
-            The human torso exhibits an elliptical rather than cylindrical cross-section. When converting
-            tape-measured circumferences ($C$) of chest, waist, and hips to 2D frontal projection widths ($W$),
-            depth-to-width aspect ratios ($r = D/W$) are incorporated:
+            Biacromial shoulder width sets the distance between the shoulder bones. The outline adds a rounded
+            deltoid outside each bone. A measured chest, waist or hip width sets that section's frontal span directly.
           </p>
-
-          <div style={{ background: 'var(--bg-subtle)', padding: '1rem', borderRadius: 'var(--radius-md)', fontFamily: 'var(--font-mono)', fontSize: '0.85rem', color: 'var(--text-primary)' }}>
-            W_chest ≈ C_chest / 2.82<br />
-            W_waist ≈ C_waist / 3.08 (Waist cross-section is more circular)<br />
-            W_hip ≈ C_hip / 2.78 (Pelvic structure is horizontally broader)<br />
-            W_shoulder = Shoulder_Width (Biacromial direct cm span)
-          </div>
-
           <p>
-            These computed projection widths and vertical landmark levels are joined with smooth
-            <strong> third-order Bézier (Cubic Bézier)</strong> splines to construct an anatomically consistent vector silhouette.
+            When you provide depth and circumference, an elliptical section estimates the front width.
+            Circumference alone uses reference proportions. Smooth Bézier curves pass through the resulting
+            chest, waist and hip levels.
           </p>
         </div>
       </div>

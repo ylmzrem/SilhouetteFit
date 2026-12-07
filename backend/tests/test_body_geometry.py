@@ -85,6 +85,79 @@ def test_measurement_changes_affect_the_rendered_waist():
     assert widths[1] > widths[0] * 1.5
 
 
+@pytest.mark.parametrize(("profile", "shoulder"), [("masculine", 43), ("feminine", 39)])
+def test_torso_outline_honors_actually_measured_widths(profile, shoulder):
+    m = BodyMeasurements(
+        height=180, shoulder_width=shoulder, chest_circ=90, waist_circ=82, hip_circ=98,
+        chest_width=31, waist_width=28, hip_width=35, arm_length=64, torso_length=57,
+        gender_presentation=profile,
+    )
+    lm = SilhouetteService.calculate_landmarks(m)
+    points = build_body_paths(lm)["body"].sample()
+    scale = 860 / m.height
+    for section in ("chest", "waist", "hip"):
+        left, right = lm[f"{section}_left"], lm[f"{section}_right"]
+        assert right[0] - left[0] == pytest.approx(getattr(m, f"{section}_width") * scale, abs=0.02)
+        assert np.any(np.all(np.isclose(points, right), axis=1))
+        assert np.any(np.all(np.isclose(points, left), axis=1))
+    assert lm["shoulder_right"][0] - lm["shoulder_left"][0] == pytest.approx(shoulder * scale, abs=0.02)
+    assert lm["deltoid_right"][0] > lm["shoulder_right"][0]
+
+
+def test_profile_changes_estimated_torso_while_keeping_shoulders_as_measured():
+    measures = BodyMeasurements(height=180, shoulder_width=43, chest_circ=90, waist_circ=82, hip_circ=98)
+    male = SilhouetteService.calculate_landmarks(measures.model_copy(update={"gender_presentation": "masculine"}))
+    female = SilhouetteService.calculate_landmarks(measures.model_copy(update={"gender_presentation": "feminine"}))
+    assert male["shoulder_right"][0] == female["shoulder_right"][0]
+    assert male["chest_right"][1] < female["chest_right"][1]
+    assert male["hip_right"][0] < female["hip_right"][0]
+
+
+def test_depth_and_circumference_recover_circular_section_width():
+    m = BodyMeasurements(height=180, waist_circ=math.pi * 30, waist_depth=30)
+    lm = SilhouetteService.calculate_landmarks(m)
+    actual = (lm["waist_right"][0] - lm["waist_left"][0]) * m.height / 860
+    assert actual == pytest.approx(30, abs=0.005)
+
+
+def test_arm_clearance_from_wide_chest_preserves_arm_length():
+    m = BodyMeasurements(
+        height=150, shoulder_width=33, chest_circ=125, chest_width=46, arm_length=48,
+        gender_presentation="masculine",
+    )
+    lm = SilhouetteService.calculate_landmarks(m)
+    shoulder, elbow, wrist = (lm[f"{joint}_right"] for joint in ("shoulder", "elbow", "wrist"))
+    assert math.dist(shoulder, elbow) + math.dist(elbow, wrist) == pytest.approx(m.arm_length * 860 / m.height, abs=0.04)
+
+
+@pytest.mark.parametrize("profile", ["masculine", "feminine"])
+@pytest.mark.parametrize("measurements", [
+    {"chest_circ": 160, "chest_width": 64, "arm_length": 40},
+    {"hip_circ": 160, "hip_width": 70, "arm_length": 90},
+])
+def test_touching_arms_keep_solid_body_and_preserve_visible_gaps(profile, measurements):
+    m = BodyMeasurements(height=140, shoulder_width=30, gender_presentation=profile, **measurements)
+    lm = SilhouetteService.calculate_landmarks(m)
+    paths = build_body_paths(lm)
+    assert "contact_arms" in paths
+    assert len(paths["body"].subpaths()) >= 3
+
+    opaque = (render_silhouette_to_rgba(lm)[:, :, 3] > 245).astype(np.uint8)
+    _, _, solid, _ = cv2.connectedComponentsWithStats(opaque)
+    assert sum(solid[1:, cv2.CC_STAT_AREA] > 10) == 1
+    _, _, air, _ = cv2.connectedComponentsWithStats(1 - opaque)
+    gaps = [area for x, y, w, h, area in air[1:]
+            if x > 0 and y > 0 and x + w < opaque.shape[1] and y + h < opaque.shape[0] and area > 10]
+    assert len(gaps) >= 2
+
+    svg = ET.fromstring(SilhouetteService.generate_svg(m, lm))
+    ns = {"svg": "http://www.w3.org/2000/svg"}
+    contour = svg.find(".//svg:path[@id='body-contour']", ns)
+    assert contour.get("fill-rule") == "evenodd"
+    assert contour.get("d") == paths["body"].svg()
+    assert svg.find(".//svg:mask[@id='shorts-mask']", ns) is not None
+
+
 def test_svg_is_valid_with_one_complete_toggleable_guide_layer():
     svg = ET.fromstring(SilhouetteService.get_silhouette(BodyMeasurements()).svg)
     ns = {"svg": "http://www.w3.org/2000/svg"}

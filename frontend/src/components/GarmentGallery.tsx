@@ -236,11 +236,11 @@ export const GarmentGallery: React.FC<GarmentGalleryProps> = ({
             </div>
 
             <div style={{ fontWeight: 700, fontSize: '1rem', color: 'var(--text-primary)', marginBottom: '0.35rem' }}>
-              {isUploading ? 'Removing background and extracting landmarks...' : 'Drag and drop image here or click to browse'}
+              {isUploading ? 'Preparing the garment image...' : 'Drag and drop image here or click to browse'}
             </div>
             <p style={{ fontSize: '0.82rem', color: 'var(--text-muted)', maxWidth: 480, margin: '0 auto' }}>
-              Product photos taken straight from the front work best. Plain backgrounds are
-              <strong> removed automatically</strong>; transparent PNGs are used as they are.
+              Use a front-facing product photo. Plain backgrounds are removed automatically,
+              and tilted dress photos can be straightened before fitting.
             </p>
           </div>
 

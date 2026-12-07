@@ -3,8 +3,12 @@ SilhouetteFit - Data Models and Schemas (Pydantic)
 Parametric Virtual Fitting Room Data Structures
 """
 
+from math import hypot
 from typing import Dict, List, Optional, Tuple, Any
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic_core import PydanticCustomError
+
+from app.vision.torso import ellipse_perimeter
 
 
 class BodyMeasurements(BaseModel):
@@ -36,6 +40,12 @@ class BodyMeasurements(BaseModel):
         le=160.0,
         description="Hip circumference (cm)"
     )
+    chest_width: Optional[float] = Field(None, ge=10, description="Chest width from the front (cm)")
+    waist_width: Optional[float] = Field(None, ge=10, description="Waist width from the front (cm)")
+    hip_width: Optional[float] = Field(None, ge=10, description="Hip width from the front (cm)")
+    chest_depth: Optional[float] = Field(None, gt=0, description="Front-to-back chest depth (cm)")
+    waist_depth: Optional[float] = Field(None, gt=0, description="Front-to-back waist depth (cm)")
+    hip_depth: Optional[float] = Field(None, gt=0, description="Front-to-back hip depth (cm)")
     shoulder_width: float = Field(
         default=44.0,
         ge=30.0,
@@ -68,6 +78,24 @@ class BodyMeasurements(BaseModel):
                 f"Invalid silhouette style: '{v}'. Allowed values: {', '.join(allowed)}"
             )
         return (v or "neutral").lower()
+
+    @model_validator(mode="after")
+    def validate_torso_sections(self) -> "BodyMeasurements":
+        for region, girth, width, depth in (
+            ("Chest", self.chest_circ, self.chest_width, self.chest_depth),
+            ("Waist", self.waist_circ, self.waist_width, self.waist_depth),
+            ("Hip", self.hip_circ, self.hip_width, self.hip_depth),
+        ):
+            # A closed section must travel at least twice its span on each axis.
+            if 2 * hypot(width or 0, depth or 0) >= girth or (
+                width is None and depth is not None and ellipse_perimeter(10, depth) > girth
+            ):
+                raise PydanticCustomError(
+                    "torso_section",
+                    "{region} width or depth is too large for its circumference. Measure at the same level.",
+                    {"region": region},
+                )
+        return self
 
 
 class SilhouetteLandmarks(BaseModel):
