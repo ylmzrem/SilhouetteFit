@@ -130,6 +130,34 @@ def test_arm_clearance_from_wide_chest_preserves_arm_length():
     assert math.dist(shoulder, elbow) + math.dist(elbow, wrist) == pytest.approx(m.arm_length * 860 / m.height, abs=0.04)
 
 
+@pytest.mark.parametrize("profile", ["masculine", "feminine"])
+@pytest.mark.parametrize("measurements", [
+    {"chest_circ": 160, "chest_width": 64, "arm_length": 40},
+    {"hip_circ": 160, "hip_width": 70, "arm_length": 90},
+])
+def test_touching_arms_keep_solid_body_and_preserve_visible_gaps(profile, measurements):
+    m = BodyMeasurements(height=140, shoulder_width=30, gender_presentation=profile, **measurements)
+    lm = SilhouetteService.calculate_landmarks(m)
+    paths = build_body_paths(lm)
+    assert "contact_arms" in paths
+    assert len(paths["body"].subpaths()) >= 3
+
+    opaque = (render_silhouette_to_rgba(lm)[:, :, 3] > 245).astype(np.uint8)
+    _, _, solid, _ = cv2.connectedComponentsWithStats(opaque)
+    assert sum(solid[1:, cv2.CC_STAT_AREA] > 10) == 1
+    _, _, air, _ = cv2.connectedComponentsWithStats(1 - opaque)
+    gaps = [area for x, y, w, h, area in air[1:]
+            if x > 0 and y > 0 and x + w < opaque.shape[1] and y + h < opaque.shape[0] and area > 10]
+    assert len(gaps) >= 2
+
+    svg = ET.fromstring(SilhouetteService.generate_svg(m, lm))
+    ns = {"svg": "http://www.w3.org/2000/svg"}
+    contour = svg.find(".//svg:path[@id='body-contour']", ns)
+    assert contour.get("fill-rule") == "evenodd"
+    assert contour.get("d") == paths["body"].svg()
+    assert svg.find(".//svg:mask[@id='shorts-mask']", ns) is not None
+
+
 def test_svg_is_valid_with_one_complete_toggleable_guide_layer():
     svg = ET.fromstring(SilhouetteService.get_silhouette(BodyMeasurements()).svg)
     ns = {"svg": "http://www.w3.org/2000/svg"}

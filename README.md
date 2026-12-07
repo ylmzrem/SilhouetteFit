@@ -42,7 +42,7 @@ Biacromial shoulder width sets the span between the shoulder bone landmarks. The
 
 Circumference-only inputs use reference proportions from the [ANSUR II working data](https://www.openlab.psu.edu/datasets/ansur2/). The masculine and feminine profiles use median proportions from the respective groups, including the chest aspect ratio and waist and hip breadth-to-girth ratios. These are starting estimates from a military sample. Individual widths can vary at equal circumferences.
 
-Landmarks are projected onto a shared 800 × 1,000 canvas. The torso contour passes through the chest, waist and hip widths using shape-preserving cubic interpolation. Both the SVG preview and PNG fitting result use the same paths from `backend/app/vision/body_geometry.py`. Toggle the measurement guides to check the levels and inputs.
+Landmarks are projected onto a shared 800 × 1,000 canvas. The torso contour passes through the chest, waist and hip widths using shape-preserving cubic interpolation. The curves follow the shoulder cap, upper arm and forearm. When projected arm and torso shapes touch, their shared outline keeps the body filled and preserves open space between them. The SVG preview and PNG fitting result use the same geometry. Toggle the measurement guides to check the levels and inputs.
 
 Torso lengths that would produce implausible vertical ordering are bounded to 24–38% of the displayed height. This keeps independently entered extreme measurements from inverting the legs; the silhouette remains a geometric approximation.
 

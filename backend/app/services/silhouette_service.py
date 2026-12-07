@@ -5,6 +5,7 @@ from typing import Dict, Tuple
 
 from app.models.schemas import BodyMeasurements, SilhouetteResponse
 from app.vision.body_geometry import build_body_paths, build_body_details
+from app.vision.body_surface import CONTOUR, DETAIL, SHORTS, SHORTS_EDGE, SKIN_SPAN, SKIN_STOPS, torso_tones
 from app.vision.torso import PROFILES, ellipse_perimeter, frontal_width
 
 
@@ -70,6 +71,7 @@ class SilhouetteService:
         elbow_y = shoulder_y + math.sqrt(upper_len ** 2 - upper_dx ** 2)
         wrist_y = elbow_y + math.sqrt(lower_len ** 2 - lower_dx ** 2)
         deltoid_y = shoulder_y + min(deltoid_offset * 0.88, (elbow_y - shoulder_y) * 0.46)
+        armpit_y = min(armpit_y, elbow_y - 14.0)
 
         # Keep leg stance tied to the existing girth estimate. A better hip
         # width refines the trunk outline without moving the knee and ankle out.
@@ -106,6 +108,24 @@ class SilhouetteService:
         details = "".join(
             f'<path d="{path.svg()}" />' for path in build_body_details(landmarks)
         )
+        skin_stops = "".join(f'<stop offset="{offset}" stop-color="{color}" />' for offset, color in SKIN_STOPS)
+        tone_definitions, tone_shapes = [], []
+        for index, tone in enumerate(torso_tones(landmarks)):
+            x, y = tone.center
+            rx, ry = tone.radii
+            tone_definitions.append(f'''<radialGradient id="body-tone-{index}">
+                <stop offset="0" stop-color="{tone.color}" stop-opacity="{tone.opacity}" />
+                <stop offset="1" stop-color="{tone.color}" stop-opacity="0" />
+            </radialGradient>''')
+            tone_shapes.append(f'<ellipse cx="{x:.2f}" cy="{y:.2f}" rx="{rx:.2f}" ry="{ry:.2f}" fill="url(#body-tone-{index})" />')
+        shorts_mask = ""
+        shorts_clip = 'clip-path="url(#torso-clip)"'
+        if "contact_arms" in paths:
+            shorts_mask = f'''<mask id="shorts-mask" maskUnits="userSpaceOnUse" x="0" y="0" width="{cls.CANVAS_WIDTH}" height="{cls.CANVAS_HEIGHT}">
+                <path d="{paths['core'].svg()}" fill="white" />
+                <path d="{paths['contact_arms'].svg()}" fill="black" />
+            </mask>'''
+            shorts_clip = 'mask="url(#shorts-mask)"'
         guides = []
         for name, label, measurement, color in (
             ("shoulder", "Shoulder width", m.shoulder_width, "#6366f1"),
@@ -126,19 +146,22 @@ class SilhouetteService:
         top, floor = landmarks["head_top"][1], landmarks["foot_right"][1]
         return f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {cls.CANVAS_WIDTH} {cls.CANVAS_HEIGHT}" width="100%" height="100%" id="silhouette-svg" role="img" aria-label="Body silhouette based on your measurements">
             <defs>
-                <linearGradient id="mannequinSkin" x1="0%" y1="0%" x2="100%" y2="0%">
-                    <stop offset="0%" stop-color="#cbd5df" />
-                    <stop offset="45%" stop-color="#f1f4f7" />
-                    <stop offset="100%" stop-color="#d5dde6" />
+                <linearGradient id="body-skin" gradientUnits="userSpaceOnUse" x1="{SKIN_SPAN[0]}" x2="{SKIN_SPAN[1]}" y1="0" y2="0">
+                    {skin_stops}
                 </linearGradient>
-                <clipPath id="body-clip"><path d="{paths['body'].svg()}" /></clipPath>
+                {''.join(tone_definitions)}
+                <clipPath id="body-clip"><path d="{paths['body'].svg()}" clip-rule="evenodd" /></clipPath>
+                <clipPath id="torso-clip"><path d="{paths['core'].svg()}" /></clipPath>
+                {shorts_mask}
             </defs>
             <ellipse cx="400" cy="957" rx="135" ry="12" fill="#dfe5ec" opacity="0.65" />
-            <g id="body-silhouette" fill="url(#mannequinSkin)" stroke="#8493a4" stroke-width="1.4" stroke-linejoin="round">
-                <path id="body-contour" d="{paths['body'].svg()}" />
+            <g id="body-silhouette" fill="url(#body-skin)" stroke="{CONTOUR}" stroke-width="1.15" stroke-linejoin="round">
+                <path id="body-contour" d="{paths['body'].svg()}" fill-rule="evenodd" stroke="none" />
+                <g clip-path="url(#body-clip)" stroke="none">{''.join(tone_shapes)}</g>
+                <path d="{paths['body'].svg()}" fill="none" />
                 <path id="head-contour" d="{paths['head'].svg()}" />
-                <path d="{paths['shorts'].svg()}" clip-path="url(#body-clip)" fill="#a8b6c8" stroke="#96a6ba" />
-                <g fill="none" stroke="#95a3b2" stroke-width="1.3" stroke-linecap="round" opacity="0.65">{details}</g>
+                <path d="{paths['shorts'].svg()}" {shorts_clip} fill="{SHORTS}" stroke="{SHORTS_EDGE}" />
+                <g fill="none" stroke="{DETAIL}" stroke-width="1.15" stroke-linecap="round" opacity="0.45">{details}</g>
             </g>
             <g id="measurement-guides">
                 {''.join(guides)}

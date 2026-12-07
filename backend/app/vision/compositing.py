@@ -13,8 +13,29 @@ from PIL import Image
 from typing import Tuple, Dict
 
 from app.vision.body_geometry import build_body_paths, build_body_details
+from app.vision.body_surface import CONTOUR, DETAIL, SHORTS, SHORTS_EDGE, SKIN_SPAN, SKIN_STOPS, torso_tones
 
 PNG_COMPRESS_LEVEL = 3  # ~4x faster than optimize=True for a few percent larger files
+
+
+def rgb(hex_color: str) -> tuple[int, int, int]:
+    return tuple(bytes.fromhex(hex_color[1:]))
+
+
+def apply_body_tones(layer: np.ndarray, landmarks: Dict[str, Tuple[float, float]],
+                     coordinate_scale: np.ndarray) -> None:
+    height, width = layer.shape[:2]
+    for tone in torso_tones(landmarks):
+        x, y = np.array(tone.center) * coordinate_scale
+        rx, ry = np.array(tone.radii) * coordinate_scale
+        x0, x1 = max(0, int(x - rx)), min(width, int(x + rx) + 1)
+        y0, y1 = max(0, int(y - ry)), min(height, int(y + ry) + 1)
+        u = (np.arange(x0, x1) - x) / rx
+        v = (np.arange(y0, y1) - y) / ry
+        radius = np.hypot(u[None, :], v[:, None])
+        opacity = (np.maximum(1 - radius, 0) * tone.opacity)[..., None]
+        patch = layer[y0:y1, x0:x1, :3]
+        patch[:] = np.rint(patch * (1 - opacity) + np.array(rgb(tone.color)) * opacity)
 
 
 def render_silhouette_to_rgba(
@@ -61,11 +82,11 @@ def _render_silhouette(
     canvas = Image.new("RGBA", (ww, hh))
 
     def points(path):
-        return np.rint(path.sample() * coordinate_scale).astype(np.int32)
+        return [np.rint(vertices * coordinate_scale).astype(np.int32) for vertices in path.subpaths()]
 
     def mask_for(path):
         mask = np.zeros((hh, ww), dtype=np.uint8)
-        cv2.fillPoly(mask, [points(path)], 255, cv2.LINE_AA)
+        cv2.fillPoly(mask, points(path), 255, cv2.LINE_AA)
         return mask
 
     stage = np.zeros((hh, ww, 4), dtype=np.uint8)
@@ -74,26 +95,31 @@ def _render_silhouette(
                 0, 0, 360, (223, 229, 236, 166), -1, cv2.LINE_AA)
     canvas = Image.alpha_composite(canvas, Image.fromarray(stage))
 
-    stops = np.array([0, 0.45, 1]) * (ww - 1)
-    colors = np.array([[203, 213, 223], [241, 244, 247], [213, 221, 230]])
+    start, end = SKIN_SPAN
+    stops = np.array([start + f * (end - start) for f, _ in SKIN_STOPS]) * coordinate_scale[0]
+    colors = np.array([rgb(color) for _, color in SKIN_STOPS])
     gradient = np.stack([np.interp(np.arange(ww), stops, colors[:, i]) for i in range(3)], axis=1)
 
     for name in ("body", "head", "shorts"):
         mask = mask_for(paths[name])
         layer = np.zeros((hh, ww, 4), dtype=np.uint8)
-        layer[:, :, :3] = (168, 182, 200) if name == "shorts" else gradient
+        layer[:, :, :3] = rgb(SHORTS) if name == "shorts" else gradient
         layer[:, :, 3] = mask
-        cv2.polylines(layer, [points(paths[name])], True,
-                      (150, 166, 186, 255) if name == "shorts" else (132, 147, 164, 255),
-                      thickness=max(1, round(1.4 * ww / 800)), lineType=cv2.LINE_AA)
+        if name == "body":
+            apply_body_tones(layer, landmarks, coordinate_scale)
+        cv2.polylines(layer, points(paths[name]), True,
+                      (*rgb(SHORTS_EDGE if name == "shorts" else CONTOUR), 255),
+                      thickness=max(1, round(1.15 * ww / 800)), lineType=cv2.LINE_AA)
         if name == "shorts":
-            layer[:, :, 3] = np.minimum(layer[:, :, 3], mask_for(paths["body"]))
+            layer[:, :, 3] = np.minimum(layer[:, :, 3], mask_for(paths["core"]))
+            if "contact_arms" in paths:
+                layer[:, :, 3] = np.minimum(layer[:, :, 3], 255 - mask_for(paths["contact_arms"]))
         canvas = Image.alpha_composite(canvas, Image.fromarray(layer))
 
     detail_layer = np.zeros((hh, ww, 4), dtype=np.uint8)
     for path in build_body_details(landmarks):
-        cv2.polylines(detail_layer, [points(path)], False, (149, 163, 178, 166),
-                      thickness=max(1, round(1.3 * ww / 800)), lineType=cv2.LINE_AA)
+        cv2.polylines(detail_layer, points(path), False, (*rgb(DETAIL), 115),
+                      thickness=max(1, round(1.15 * ww / 800)), lineType=cv2.LINE_AA)
     canvas = Image.alpha_composite(canvas, Image.fromarray(detail_layer))
     return np.array(canvas.resize((w, h), Image.Resampling.LANCZOS))
 
