@@ -26,9 +26,9 @@ class TorsoProfile:
 # use trochanterion height as the lower reference. Neutral averages the two groups.
 # https://www.openlab.psu.edu/datasets/ansur2/
 PROFILES = {
-    "masculine": TorsoProfile(0.821, 0.027, 0.206, 0.277, 0.709, 0.876, 0.348, 0.339),
-    "feminine": TorsoProfile(0.820, 0.025, 0.196, 0.332, 0.724, 0.916, 0.349, 0.347),
-    "neutral": TorsoProfile(0.8205, 0.026, 0.201, 0.3045, 0.7165, 0.896, 0.3485, 0.343),
+    "masculine": TorsoProfile(0.819, 0.018, 0.206, 0.277, 0.655, 0.876, 0.348, 0.339),
+    "feminine": TorsoProfile(0.816, 0.014, 0.196, 0.332, 0.620, 0.916, 0.349, 0.347),
+    "neutral": TorsoProfile(0.8175, 0.016, 0.201, 0.3045, 0.6375, 0.896, 0.3485, 0.343),
 }
 
 

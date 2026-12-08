@@ -1,4 +1,4 @@
-"""Shared, measurement-driven curves for the SVG preview and PNG try-on body.
+﻿"""Shared, measurement-driven curves for the SVG preview and PNG try-on body.
 
 Landmarks locate joints; the outline adds soft tissue around those joints.
 Both renderers use these exact paths so fitting never changes the body shape.
@@ -74,16 +74,45 @@ def mirrored_outline(start: Point, segments: List[Command], cx: float) -> BodyPa
     return BodyPath(commands)
 
 
-def limb_radii(lm: Dict[str, Point]) -> Dict[str, float]:
-    """Scale leg thickness with stance and keep arm thickness independent of the hips."""
+def infer_gender(lm: Dict[str, Point], gender_presentation: str | None = None) -> str:
+    """Resolve gender presentation explicitly or infer it from the landmark neck proportion."""
+    if gender_presentation is not None:
+        return gender_presentation
+    head_h = max(lm["chin"][1] - lm["head_top"][1], 1.0)
+    neck_ratio = (lm["neck_right"][0] - lm["head_top"][0]) / head_h
+    if neck_ratio < 0.153:
+        return "feminine"
+    if neck_ratio > 0.167:
+        return "masculine"
+    return "neutral"
+
+
+def limb_radii(lm: Dict[str, Point], gender_presentation: str | None = None) -> Dict[str, float]:
+    """Scale arm and leg thickness with build and gender presentation."""
     cx, top = lm["head_top"]
     unit = (lm["foot_right"][1] - top) / 860.0
-    leg_build = float(np.clip((lm["knee_right"][0] - cx) / (86 * 0.51 * unit), 0.78, 1.35))
+    gender = infer_gender(lm, gender_presentation)
+    # Soft-tissue factor from waist/hip breadth relative to stature: thickens arms and legs with weight.
+    index = ((lm["waist_right"][0] - cx) + (lm["hip_right"][0] - cx)) / 2 / (lm["foot_right"][1] - top)
+    fat = float(np.clip(index / 0.086 - 1.0, -0.2, 0.6))
+    feminine = gender == "feminine"
+    masculine = gender == "masculine"
+    gender_arm = 0.82 if feminine else (1.0 if masculine else 0.91)
+    gender_leg = 0.94 if feminine else 1.0
+    chest_build = float(np.clip((lm["chest_right"][0] - cx) / (76 * unit), 0.85, 1.32))
+    arm_build = float(np.clip(1.22 * gender_arm * (0.72 + 0.28 * chest_build) * (1 + 0.8 * fat), 0.85, 2.0))
+    leg_build = float(np.clip(1.2 * (lm["knee_right"][0] - cx) / (86 * 0.46 * unit) * gender_leg * (1 + 0.9 * fat), 0.9, 2.1))
     return {
         "unit": unit,
-        "upper": 23 * unit, "elbow": 15 * unit,
-        "forearm": 18 * unit, "wrist": 10 * unit,
-        "knee": 19 * unit * leg_build, "calf": 26 * unit * leg_build, "ankle": 11 * unit * leg_build,
+        "upper": 19.5 * unit * arm_build,
+        "elbow": 15.5 * unit * arm_build,
+        "forearm": 15.8 * unit * arm_build,
+        "wrist": 9.5 * unit * arm_build,
+        "knee": 18.5 * unit * leg_build,
+        "calf": 20.0 * unit * leg_build,
+        "calf_outer": 19.2 * unit * leg_build,
+        "calf_inner": 21.0 * unit * leg_build,
+        "ankle": 10.8 * unit * leg_build,
     }
 
 
@@ -107,17 +136,18 @@ def between(p: Point, q: Point, x_fraction: float, y_fraction: float) -> Point:
     return (p[0] + (q[0] - p[0]) * x_fraction, p[1] + (q[1] - p[1]) * y_fraction)
 
 
-def torso_segments(armpit: Point, chest: Point, waist: Point, hip: Point) -> List[Command]:
-    # The lower rib cage turns inward before the waist and the upper pelvis
-    # rounds out before reaching the measured hip. The three measured spans
-    # remain exact knots of the outline.
-    ribcage = between(chest, waist, 0.63, 0.45)
-    upper_hip = between(waist, hip, 0.36, 0.38)
-    axilla_fold = (armpit[0] - 3, armpit[1] + 5)
-    return [
-        ("Q", ((armpit[0] - 4, armpit[1]), axilla_fold)),
-        *side_segments([axilla_fold, chest, ribcage, waist, upper_hip, hip], end_slope=0.0),
-    ]
+def torso_segments(
+    armpit: Point,
+    chest: Point,
+    waist: Point,
+    hip: Point,
+    gender_presentation: str = "neutral",
+) -> List[Command]:
+    # Smooth lateral torso contour keeping chest, waist, and hip as exact knots.
+    feminine = gender_presentation == "feminine"
+    ribcage = between(chest, waist, 0.68 if feminine else 0.58, 0.44)
+    upper_hip = between(waist, hip, 0.44 if feminine else 0.34, 0.36)
+    return side_segments([armpit, chest, ribcage, waist, upper_hip, hip], start_slope=0.0, end_slope=0.0)
 
 
 def union_outline(core: BodyPath, arms: Tuple[BodyPath, BodyPath]) -> BodyPath:
@@ -135,6 +165,8 @@ def union_outline(core: BodyPath, arms: Tuple[BodyPath, BodyPath]) -> BodyPath:
     contours, _ = cv2.findContours(mask, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
     commands = []
     for contour in contours:
+        if abs(cv2.contourArea(contour)) < 4 * scale * scale:
+            continue
         points = [tuple(p) for p in (cv2.approxPolyDP(contour, 0.8, True)[:, 0] + origin) / scale]
         if len(points) >= 3:
             commands.extend([("M", (points[0],)), *(("L", (p,)) for p in points[1:]), ("Z", ())])
@@ -145,17 +177,19 @@ def arm_contacts_body(armpit: Point, trunk: List[Command], arm: BodyPath) -> boo
     trunk_edge = BodyPath([("M", (armpit,)), *trunk]).sample(32)
     arm_edge = arm.sample(32)
     x, y = arm_edge.T
-    valid = (y > armpit[1] + 0.08) & (y <= trunk_edge[-1, 1])
+    valid = (y > armpit[1] + 1.5) & (y <= trunk_edge[-1, 1])
     trunk_x = np.interp(y[valid], trunk_edge[:, 1], trunk_edge[:, 0])
     return bool(np.any(x[valid] < trunk_x))
 
 
-def build_body_paths(lm: Dict[str, Point]) -> Dict[str, BodyPath]:
-    """Create a relaxed front view with rounded joints, hands, calves and feet."""
+def build_body_paths(lm: Dict[str, Point], gender_presentation: str | None = None) -> Dict[str, BodyPath]:
+    """Create a poised mannequin front view with human proportions, smooth joints, and sculpted limbs."""
     cx, top = lm["head_top"]
     chin_y = lm["chin"][1]
     height = lm["foot_right"][1] - top
-    radii = limb_radii(lm)
+    gender = infer_gender(lm, gender_presentation)
+    feminine = gender == "feminine"
+    radii = limb_radii(lm, gender)
     unit = radii["unit"]
     head_h = chin_y - top
     head_r = lm["head_right"][0] - cx
@@ -176,81 +210,111 @@ def build_body_paths(lm: Dict[str, Point]) -> Dict[str, BodyPath]:
 
     upper_r, elbow_r, forearm_r, wrist_r = (
         radii["upper"], radii["elbow"], radii["forearm"], radii["wrist"])
-    knee_r, calf_r, ankle_r = radii["knee"], radii["calf"], radii["ankle"]
-    hand_h = height * 0.085
-    forearm_x, forearm_y = between((elbow_x, elbow_y), (wrist_x, wrist_y), 0.31, 0.31)
-    calf_x = knee_x + (ankle_x - knee_x) * 0.3
-    calf_y = knee_y + (ankle_y - knee_y) * 0.3
+    knee_r, calf_outer_r, calf_inner_r, ankle_r = (
+        radii["knee"], radii["calf_outer"], radii["calf_inner"], radii["ankle"])
+    hand_h = height * 0.082
+    forearm_x, forearm_y = between((elbow_x, elbow_y), (wrist_x, wrist_y), 0.32, 0.32)
+    calf_out_x, calf_out_y = between((knee_x, knee_y), (ankle_x, ankle_y), 0.28, 0.28)
+    calf_in_x, calf_in_y = between((knee_x, knee_y), (ankle_x, ankle_y), 0.35, 0.35)
 
-    # Cranium, subtle ears and jaw. Neck overlaps the jaw so the head stays attached.
+    # Sculpted mannequin cranium, subtle ears, and gender-aware jaw taper.
+    jaw_w = 0.72 if feminine else 0.80
+    chin_w = 0.28 if feminine else 0.36
     head = mirrored_outline((cx, top), [
-        ("C", ((cx + head_r * 0.76, top), (cx + head_r, top + head_h * 0.2),
-               (cx + head_r * 0.94, top + head_h * 0.46))),
-        ("C", ((cx + head_r * 1.16, top + head_h * 0.39),
-               (cx + head_r * 1.14, top + head_h * 0.68),
-               (cx + head_r * 0.87, top + head_h * 0.66))),
-        ("C", ((cx + head_r * 0.8, top + head_h * 0.83),
-               (cx + head_r * 0.38, chin_y), (cx, chin_y))),
+        ("C", ((cx + head_r * 0.72, top), (cx + head_r * 0.98, top + head_h * 0.18),
+               (cx + head_r * 0.94, top + head_h * 0.45))),
+        ("C", ((cx + head_r * 1.07, top + head_h * 0.43),
+               (cx + head_r * 1.06, top + head_h * 0.63),
+               (cx + head_r * 0.86, top + head_h * 0.64))),
+        ("C", ((cx + head_r * jaw_w, top + head_h * 0.82),
+               (cx + head_r * chin_w, chin_y), (cx, chin_y))),
     ], cx)
 
+    # Neck flows naturally into trapezius slope and rounded deltoid cap.
     neck = (cx + neck_r, chin_y - head_h * 0.12)
+    neck_base_y = lm["neck_right"][1]
     deltoid = (deltoid_x, deltoid_y)
     armpit = (armpit_x, armpit_y)
-    crest = (shoulder_x - deltoid_offset * 0.43, shoulder_y - deltoid_offset * 0.42)
-    upper_x, upper_y = between(deltoid, (elbow_x + elbow_r, elbow_y), 0.53, 0.43)
-    upper_arm = (upper_x + 0.14 * upper_r, upper_y)
-    deltoid_slope = 0.66 * (upper_arm[0] - deltoid_x) / (upper_y - deltoid_y)
-    cap_tangent = (deltoid_x - deltoid_slope * 9 * unit, deltoid_y - 9 * unit)
+    trap_slope = 0.64 if feminine else 0.56
+    crest = (shoulder_x - deltoid_offset * 0.48, shoulder_y - deltoid_offset * (0.06 if feminine else 0.10))
+    upper_x, upper_y = between(deltoid, (elbow_x + elbow_r, elbow_y), 0.46, 0.42)
+    upper_arm = (upper_x + 0.08 * upper_r, upper_y)
+    deltoid_slope = 0.55 * (upper_arm[0] - deltoid_x) / max(upper_arm[1] - deltoid_y, 1.0)
+    cap_tangent = (deltoid_x - deltoid_slope * 9.0 * unit, deltoid_y - 9.0 * unit)
     shoulder = [
-        ("C", ((cx + neck_r * 0.83, lm["neck_right"][1] + 2 * unit),
-               (crest[0] - 20 * unit, crest[1] - 5 * unit), crest)),
-        ("C", ((crest[0] + 17 * unit, crest[1] + 4.25 * unit), cap_tangent, deltoid)),
+        ("C", ((cx + neck_r * 0.94, neck_base_y + (shoulder_y - neck_base_y) * trap_slope),
+               (crest[0] - 14 * unit, crest[1] - 1.5 * unit), crest)),
+        ("C", ((crest[0] + 11 * unit, crest[1] + 2.5 * unit), cap_tangent, deltoid)),
     ]
-    axilla_fold = (armpit_x + 9 * unit, armpit_y + 5 * unit)
+
+    # Smooth inner arm contour directly from armpit without any outward ledge.
+    inner_upper_x, inner_upper_y = between(armpit, (elbow_x - elbow_r, elbow_y), 0.42, 0.42)
+    inner_upper = (inner_upper_x + 4.5 * unit, inner_upper_y - 2.0 * unit)
     inner = [
-        ("Q", ((armpit_x + 6 * unit, armpit_y), axilla_fold)),
-        *side_segments([axilla_fold, (elbow_x - elbow_r, elbow_y),
-                        (forearm_x - forearm_r, forearm_y), (wrist_x - wrist_r, wrist_y)]),
+        ("Q", ((armpit_x + 8 * unit, armpit_y - 1.5 * unit), inner_upper)),
+        *side_segments([
+            inner_upper,
+            (elbow_x - elbow_r, elbow_y),
+            (forearm_x - forearm_r, forearm_y),
+            (wrist_x - wrist_r, wrist_y),
+        ]),
     ]
+
+    # Slender mannequin hand with natural thumb angle and tapered fingertips.
+    palm_out = wrist_x + wrist_r + 3.5 * unit
+    hand = [
+        ("C", ((palm_out, wrist_y + hand_h * 0.28),
+               (wrist_x + wrist_r + 2 * unit, wrist_y + hand_h * 0.78),
+               (wrist_x - 1 * unit, wrist_y + hand_h))),
+        ("Q", ((wrist_x - 7.5 * unit, wrist_y + hand_h * 1.02),
+               (wrist_x - 9.5 * unit, wrist_y + hand_h * 0.70))),
+        ("L", ((wrist_x - 12 * unit, wrist_y + hand_h * 0.44),)),
+        ("Q", ((wrist_x - 18 * unit, wrist_y + hand_h * 0.46),
+               (wrist_x - 16.5 * unit, wrist_y + hand_h * 0.28))),
+        ("Q", ((wrist_x - 13 * unit, wrist_y + hand_h * 0.12),
+               (wrist_x - wrist_r, wrist_y))),
+    ]
+
     arm = [
         *side_segments([deltoid, upper_arm, (elbow_x + elbow_r, elbow_y),
                         (forearm_x + forearm_r, forearm_y), (wrist_x + wrist_r, wrist_y)],
                        start_slope=deltoid_slope),
-        ("C", ((wrist_x + wrist_r + 6 * unit, wrist_y + hand_h * 0.3),
-               (wrist_x + wrist_r + 5 * unit, wrist_y + hand_h * 0.85),
-               (wrist_x + 2 * unit, wrist_y + hand_h))),
-        ("Q", ((wrist_x - 10 * unit, wrist_y + hand_h * 1.06),
-               (wrist_x - 13 * unit, wrist_y + hand_h * 0.72))),
-        ("L", ((wrist_x - 17 * unit, wrist_y + hand_h * 0.42),)),
-        ("Q", ((wrist_x - 27 * unit, wrist_y + hand_h * 0.47),
-               (wrist_x - 25 * unit, wrist_y + hand_h * 0.28))),
-        ("Q", ((wrist_x - 22 * unit, wrist_y + hand_h * 0.12),
-               (wrist_x - wrist_r, wrist_y))),
+        *hand,
         *reverse_segments(armpit, inner),
     ]
-    trunk = torso_segments(armpit, (chest_x, chest_y), (waist_x, waist_y), (hip_x, hip_y))
+    trunk = torso_segments(armpit, (chest_x, chest_y), (waist_x, waist_y), (hip_x, hip_y), gender)
+
+    thigh_span = knee_y - hip_y
+    outer_thigh_x = hip_x + (3.5 if feminine else 1.5) * unit
+    outer_thigh_y = hip_y + thigh_span * 0.16
     outer_leg = [
-        ("C", ((hip_x, hip_y + 55 * unit),
-               (knee_x + knee_r, knee_y - 52 * unit), (knee_x + knee_r, knee_y))),
-        ("C", ((knee_x + knee_r, knee_y + 15 * unit),
-               (calf_x + calf_r, calf_y - 15 * unit), (calf_x + calf_r, calf_y))),
-        ("C", ((calf_x + calf_r, calf_y + 35 * unit),
-               (ankle_x + ankle_r, ankle_y - 28 * unit), (ankle_x + ankle_r, ankle_y))),
+        ("C", ((outer_thigh_x, outer_thigh_y),
+               (knee_x + knee_r + 9 * unit, knee_y - thigh_span * 0.30),
+               (knee_x + knee_r, knee_y))),
+        ("C", ((knee_x + knee_r, knee_y + 14 * unit),
+               (calf_out_x + calf_outer_r, calf_out_y - 16 * unit),
+               (calf_out_x + calf_outer_r, calf_out_y))),
+        ("C", ((calf_out_x + calf_outer_r, calf_out_y + 34 * unit),
+               (ankle_x + ankle_r, ankle_y - 26 * unit),
+               (ankle_x + ankle_r, ankle_y))),
         ("C", ((ankle_x + ankle_r, ankle_y + 8 * unit),
-               (ankle_x + 30 * unit, floor_y - 14 * unit),
-               (ankle_x + 30 * unit, floor_y - 4 * unit))),
-        ("Q", ((ankle_x + 30 * unit, floor_y), (ankle_x + 22 * unit, floor_y))),
+               (ankle_x + 18 * unit, floor_y - 11 * unit),
+               (ankle_x + 18 * unit, floor_y - 3 * unit))),
+        ("Q", ((ankle_x + 18 * unit, floor_y), (ankle_x + 12 * unit, floor_y))),
     ]
     inner_leg = [
-        ("L", ((ankle_x - 14 * unit, floor_y),)),
-        ("Q", ((ankle_x - 18 * unit, floor_y - 5 * unit), (ankle_x - ankle_r, ankle_y))),
-        ("C", ((ankle_x - ankle_r, ankle_y - 32 * unit),
-               (calf_x - calf_r, calf_y + 26 * unit), (calf_x - calf_r, calf_y))),
-        ("C", ((calf_x - calf_r, calf_y - 18 * unit),
-               (knee_x - knee_r, knee_y + 16 * unit), (knee_x - knee_r, knee_y))),
-        ("C", ((knee_x - knee_r, knee_y - 55 * unit),
-               (cx + 13 * unit, crotch_y + 16 * unit), (cx + 7 * unit, crotch_y + 5 * unit))),
-        ("Q", ((cx + 4 * unit, crotch_y), (cx, crotch_y))),
+        ("L", ((ankle_x - 9 * unit, floor_y),)),
+        ("Q", ((ankle_x - 12 * unit, floor_y - 4 * unit), (ankle_x - ankle_r, ankle_y))),
+        ("C", ((ankle_x - ankle_r, ankle_y - 30 * unit),
+               (calf_in_x - calf_inner_r, calf_in_y + 24 * unit),
+               (calf_in_x - calf_inner_r, calf_in_y))),
+        ("C", ((calf_in_x - calf_inner_r, calf_in_y - 18 * unit),
+               (knee_x - knee_r, knee_y + 15 * unit),
+               (knee_x - knee_r, knee_y))),
+        ("C", ((knee_x - knee_r - 2 * unit, knee_y - thigh_span * 0.28),
+               (cx + 12 * unit, crotch_y + thigh_span * 0.14),
+               (cx + 5 * unit, crotch_y + 3 * unit))),
+        ("Q", ((cx + 2.5 * unit, crotch_y), (cx, crotch_y))),
     ]
     core = mirrored_outline(neck, [*shoulder, ("L", (armpit,)), *trunk, *outer_leg, *inner_leg], cx)
     right_arm = BodyPath([("M", (deltoid,)), *arm, ("Z", ())])
@@ -263,22 +327,22 @@ def build_body_paths(lm: Dict[str, Point]) -> Dict[str, BodyPath]:
     else:
         body = mirrored_outline(neck, [*shoulder, *arm, *trunk, *outer_leg, *inner_leg], cx)
 
-    # Simple fitted shorts, clipped to the body by both renderers.
-    band_y = waist_y + (hip_y - waist_y) * 0.55
-    band_x = waist_x + (hip_x - waist_x) * 0.56
-    shorts_y = crotch_y + 29 * unit
+    # Fitted mannequin basewear contoured smoothly to the hip and upper thigh.
+    band_y = waist_y + (hip_y - waist_y) * (0.58 if feminine else 0.54)
+    band_x = waist_x + (hip_x - waist_x) * (0.60 if feminine else 0.56)
+    shorts_y = crotch_y + (18 if feminine else 24) * unit
     shorts = mirrored_outline((cx, band_y + 3 * unit), [
         ("Q", ((cx + (band_x - cx) * 0.56, band_y + 3 * unit), (band_x + 2 * unit, band_y - 2 * unit))),
         ("Q", ((hip_x + 8 * unit, band_y + (hip_y - band_y) * 0.54), (hip_x + 5 * unit, hip_y))),
         ("L", ((hip_x + 6 * unit, shorts_y),)),
-        ("Q", ((knee_x, shorts_y + 4 * unit), (cx + 8 * unit, shorts_y))),
-        ("L", ((cx, crotch_y + 4 * unit),)),
+        ("Q", ((knee_x, shorts_y + 4 * unit), (cx + 7 * unit, shorts_y - (4 if feminine else 0) * unit))),
+        ("L", ((cx, crotch_y + 3 * unit),)),
     ], cx)
     return {**paths, "body": body, "shorts": shorts}
 
 
-def build_body_details(lm: Dict[str, Point]) -> List[BodyPath]:
-    """Quiet surface cues instead of dark skeletal circles and dashed bones."""
+def build_body_details(lm: Dict[str, Point], gender_presentation: str | None = None) -> List[BodyPath]:
+    """Quiet anatomical surface cues (clavicles, navel, kneecaps) without skeletal clutter."""
     cx = lm["head_top"][0]
     unit = (lm["foot_right"][1] - lm["head_top"][1]) / 860
     neck_y = lm["neck_center"][1]
@@ -286,19 +350,24 @@ def build_body_details(lm: Dict[str, Point]) -> List[BodyPath]:
     for side in (-1, 1):
         shoulder = lm["shoulder_right" if side == 1 else "shoulder_left"]
         details.append(BodyPath([
-            ("M", ((cx + side * 9 * unit, neck_y + 13 * unit),)),
-            ("C", ((cx + side * 27 * unit, neck_y + 17 * unit),
-                   (cx + (shoulder[0] - cx) * 0.57, shoulder[1] - 6 * unit),
-                   (shoulder[0] - side * 19 * unit, shoulder[1] - 2 * unit))),
+            ("M", ((cx + side * 7 * unit, neck_y + 11 * unit),)),
+            ("C", ((cx + side * 24 * unit, neck_y + 15 * unit),
+                   (cx + (shoulder[0] - cx) * 0.55, shoulder[1] - 4 * unit),
+                   (shoulder[0] - side * 16 * unit, shoulder[1] - 1 * unit))),
         ]))
         knee = lm["knee_right" if side == 1 else "knee_left"]
         details.append(BodyPath([
-            ("M", ((knee[0] - 8 * unit, knee[1] + 2 * unit),)),
-            ("Q", ((knee[0], knee[1] + 8 * unit), (knee[0] + 8 * unit, knee[1] + 2 * unit))),
+            ("M", ((knee[0] - 6.5 * unit, knee[1] + 2 * unit),)),
+            ("Q", ((knee[0], knee[1] + 7 * unit), (knee[0] + 6.5 * unit, knee[1] + 2 * unit))),
         ]))
     waist_y = lm["waist_center"][1]
+    hip_y = lm["hip_center"][1]
+    navel_y = waist_y + (hip_y - waist_y) * 0.20
     details.append(BodyPath([
-        ("M", ((cx - 3 * unit, waist_y - 6 * unit),)),
-        ("Q", ((cx, waist_y - 3 * unit), (cx + 3 * unit, waist_y - 6 * unit))),
+        ("M", ((cx - 2.5 * unit, navel_y),)),
+        ("Q", ((cx, navel_y + 2.5 * unit), (cx + 2.5 * unit, navel_y))),
     ]))
     return details
+
+
+

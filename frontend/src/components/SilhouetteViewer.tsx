@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Eye, EyeOff, Sparkles } from 'lucide-react';
 import type { SilhouetteResponse, BodyMeasurements } from '../types';
+import { Mannequin3D } from './Mannequin3D';
 
 interface SilhouetteViewerProps {
   silhouetteData: SilhouetteResponse | null;
@@ -10,9 +11,12 @@ interface SilhouetteViewerProps {
 
 export const SilhouetteViewer: React.FC<SilhouetteViewerProps> = ({
   silhouetteData,
+  measurements,
   isLoading,
 }) => {
   const [showGuides, setShowGuides] = useState(false);
+  const [mode, setMode] = useState<'3d' | '2d'>('3d');
+  const show3d = mode === '3d' && !!measurements;
 
   return (
     <div className="silhouette-stage" id="silhouette-viewer-panel">
@@ -21,22 +25,29 @@ export const SilhouetteViewer: React.FC<SilhouetteViewerProps> = ({
         <div>
           <span style={{ fontSize: '0.85rem', fontWeight: 700, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
             <Sparkles size={16} color="var(--primary-600)" />
-            Live Parametric Body Silhouette (2D)
+            {show3d ? 'Live 3D Body Model' : 'Live Parametric Body Silhouette (2D)'}
           </span>
           <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-            Front widths use your measurements or reference estimates.
+            {show3d ? 'Rotate to see front, sides and back.' : 'Front widths use your measurements or reference estimates.'}
           </span>
         </div>
 
         <div style={{ display: 'flex', gap: '0.4rem' }}>
           <button
             className="btn btn-secondary btn-sm"
+            onClick={() => setMode(mode === '3d' ? '2d' : '3d')}
+            title="Switch between 3D model and 2D silhouette"
+          >
+            <span style={{ fontSize: '0.78rem' }}>{mode === '3d' ? '2D view' : '3D view'}</span>
+          </button>
+          {!show3d && <button
+            className="btn btn-secondary btn-sm"
             onClick={() => setShowGuides(!showGuides)}
             title="Toggle measurement guide lines"
           >
             {showGuides ? <Eye size={14} /> : <EyeOff size={14} />}
             <span style={{ fontSize: '0.78rem' }}>{showGuides ? 'Hide Guides' : 'Show Guides'}</span>
-          </button>
+          </button>}
         </div>
       </div>
 
@@ -52,7 +63,9 @@ export const SilhouetteViewer: React.FC<SilhouetteViewerProps> = ({
 
       {/* SVG Silhouette Viewport */}
       <div className={`svg-container${showGuides ? '' : ' guides-hidden'}`}>
-        {silhouetteData ? (
+        {show3d ? (
+          <Mannequin3D measurements={measurements!} />
+        ) : silhouetteData ? (
           <div
             style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
             dangerouslySetInnerHTML={{

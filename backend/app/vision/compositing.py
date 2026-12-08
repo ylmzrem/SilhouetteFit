@@ -1,9 +1,10 @@
-"""
+﻿"""
 SilhouetteFit - Image Compositing and Alpha Blending Engine
 Blends deformed garments over the silhouette background using the Porter-Duff Over operator,
 anti-aliasing, and subtle contact drop shadows.
 """
 
+from app.vision.body_surface import torso_tones
 import io
 import base64
 from functools import lru_cache
@@ -12,8 +13,8 @@ import cv2
 from PIL import Image
 from typing import Tuple, Dict
 
-from app.vision.body_geometry import build_body_paths, build_body_details
-from app.vision.body_surface import CONTOUR, DETAIL, SHORTS, SHORTS_EDGE, SKIN_SPAN, SKIN_STOPS, torso_tones
+from app.vision.body_geometry import BodyPath, build_body_paths
+from app.vision.realistic_body import render_realistic_body
 
 PNG_COMPRESS_LEVEL = 3  # ~4x faster than optimize=True for a few percent larger files
 
@@ -23,13 +24,16 @@ def rgb(hex_color: str) -> tuple[int, int, int]:
 
 
 def apply_body_tones(layer: np.ndarray, landmarks: Dict[str, Tuple[float, float]],
-                     coordinate_scale: np.ndarray) -> None:
+                     coordinate_scale: np.ndarray,
+                     gender_presentation: str | None = None) -> None:
     height, width = layer.shape[:2]
-    for tone in torso_tones(landmarks):
+    for tone in torso_tones(landmarks, gender_presentation):
         x, y = np.array(tone.center) * coordinate_scale
         rx, ry = np.array(tone.radii) * coordinate_scale
         x0, x1 = max(0, int(x - rx)), min(width, int(x + rx) + 1)
         y0, y1 = max(0, int(y - ry)), min(height, int(y + ry) + 1)
+        if x1 <= x0 or y1 <= y0:
+            continue
         u = (np.arange(x0, x1) - x) / rx
         v = (np.arange(y0, y1) - y) / ry
         radius = np.hypot(u[None, :], v[:, None])
@@ -40,32 +44,44 @@ def apply_body_tones(layer: np.ndarray, landmarks: Dict[str, Tuple[float, float]
 
 def render_silhouette_to_rgba(
     landmarks: Dict[str, Tuple[float, float]],
-    canvas_shape: Tuple[int, int] = (1000, 800)
+    canvas_shape: Tuple[int, int] = (1000, 800),
+    gender_presentation: str | None = None,
 ) -> np.ndarray:
     """
     Rasterize the same smooth body paths as the live SVG, at 2x resolution.
     Cached per body: changing only the garment, size or fit style reuses the raster.
     The returned array is read-only; copy it before drawing on it.
     """
-    return _render_silhouette_cached(tuple(sorted(landmarks.items())), tuple(canvas_shape))
+    return _render_silhouette_cached(
+        tuple(sorted(landmarks.items())), tuple(canvas_shape), gender_presentation
+    )
 
 
 def silhouette_png_base64(
     landmarks: Dict[str, Tuple[float, float]],
-    canvas_shape: Tuple[int, int] = (1000, 800)
+    canvas_shape: Tuple[int, int] = (1000, 800),
+    gender_presentation: str | None = None,
 ) -> str:
     """Base64 PNG of the silhouette, encoded once per body."""
-    return _encode_silhouette_cached(tuple(sorted(landmarks.items())), tuple(canvas_shape))
+    return _encode_silhouette_cached(
+        tuple(sorted(landmarks.items())), tuple(canvas_shape), gender_presentation
+    )
 
 
 @lru_cache(maxsize=32)
-def _encode_silhouette_cached(landmark_items: tuple, canvas_shape: Tuple[int, int]) -> str:
-    return rgba_to_base64_png(_render_silhouette_cached(landmark_items, canvas_shape))
+def _encode_silhouette_cached(
+    landmark_items: tuple, canvas_shape: Tuple[int, int], gender_presentation: str | None = None
+) -> str:
+    return rgba_to_base64_png(
+        _render_silhouette_cached(landmark_items, canvas_shape, gender_presentation)
+    )
 
 
 @lru_cache(maxsize=32)
-def _render_silhouette_cached(landmark_items: tuple, canvas_shape: Tuple[int, int]) -> np.ndarray:
-    image = _render_silhouette(dict(landmark_items), canvas_shape)
+def _render_silhouette_cached(
+    landmark_items: tuple, canvas_shape: Tuple[int, int], gender_presentation: str | None = None
+) -> np.ndarray:
+    image = _render_silhouette(dict(landmark_items), canvas_shape, gender_presentation)
     image.setflags(write=False)
     return image
 
@@ -73,6 +89,7 @@ def _render_silhouette_cached(landmark_items: tuple, canvas_shape: Tuple[int, in
 def _render_silhouette(
     landmarks: Dict[str, Tuple[float, float]],
     canvas_shape: Tuple[int, int],
+    gender_presentation: str | None = None,
 ) -> np.ndarray:
     h, w = canvas_shape
     supersampling = 2
@@ -89,38 +106,21 @@ def _render_silhouette(
         cv2.fillPoly(mask, points(path), 255, cv2.LINE_AA)
         return mask
 
+    # Zemin gÃ¶lgesi
     stage = np.zeros((hh, ww, 4), dtype=np.uint8)
-    cv2.ellipse(stage, (int(400 * coordinate_scale[0]), int(957 * coordinate_scale[1])),
-                (int(135 * coordinate_scale[0]), int(12 * coordinate_scale[1])),
-                0, 0, 360, (223, 229, 236, 166), -1, cv2.LINE_AA)
+    cx, top = landmarks["head_top"]
+    cv2.ellipse(
+        stage,
+        (int(round(cx * coordinate_scale[0])), int(round(955 * coordinate_scale[1]))),
+        (int(round(135 * coordinate_scale[0])), int(round(11 * coordinate_scale[1]))),
+        0, 0, 360, (227, 227, 227, 255), -1, cv2.LINE_AA,
+    )
     canvas = Image.alpha_composite(canvas, Image.fromarray(stage))
 
-    start, end = SKIN_SPAN
-    stops = np.array([start + f * (end - start) for f, _ in SKIN_STOPS]) * coordinate_scale[0]
-    colors = np.array([rgb(color) for _, color in SKIN_STOPS])
-    gradient = np.stack([np.interp(np.arange(ww), stops, colors[:, i]) for i in range(3)], axis=1)
+    # Photo-like shaded mannequin (shared geometry, volumetric lighting)
+    body = render_realistic_body(landmarks, (h, w), gender_presentation)
+    canvas = Image.alpha_composite(canvas, Image.fromarray(body))
 
-    for name in ("body", "head", "shorts"):
-        mask = mask_for(paths[name])
-        layer = np.zeros((hh, ww, 4), dtype=np.uint8)
-        layer[:, :, :3] = rgb(SHORTS) if name == "shorts" else gradient
-        layer[:, :, 3] = mask
-        if name == "body":
-            apply_body_tones(layer, landmarks, coordinate_scale)
-        cv2.polylines(layer, points(paths[name]), True,
-                      (*rgb(SHORTS_EDGE if name == "shorts" else CONTOUR), 255),
-                      thickness=max(1, round(1.15 * ww / 800)), lineType=cv2.LINE_AA)
-        if name == "shorts":
-            layer[:, :, 3] = np.minimum(layer[:, :, 3], mask_for(paths["core"]))
-            if "contact_arms" in paths:
-                layer[:, :, 3] = np.minimum(layer[:, :, 3], 255 - mask_for(paths["contact_arms"]))
-        canvas = Image.alpha_composite(canvas, Image.fromarray(layer))
-
-    detail_layer = np.zeros((hh, ww, 4), dtype=np.uint8)
-    for path in build_body_details(landmarks):
-        cv2.polylines(detail_layer, points(path), False, (*rgb(DETAIL), 115),
-                      thickness=max(1, round(1.15 * ww / 800)), lineType=cv2.LINE_AA)
-    canvas = Image.alpha_composite(canvas, Image.fromarray(detail_layer))
     return np.array(canvas.resize((w, h), Image.Resampling.LANCZOS))
 
 

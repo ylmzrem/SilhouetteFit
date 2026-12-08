@@ -38,6 +38,11 @@ LANDMARK_KEYS = TOP_KEYS
 
 FABRIC_PX = 1.5  # Fabric thickness keeps even tight garments just outside the skin.
 DRAPE_DIVISOR = 2.4  # Excess girth hangs flatter than the body's elliptical section.
+ZONE_ELLIPSE_DIVISOR = {
+    "chest": 2.75,  # Göğüs kesiti daha derin olduğu için yatay genişleme oranı daha düşüktür
+    "waist": 2.40,  # Bel kesiti daha yassıdır
+    "hip": 2.70,    # Kalça kesiti eliptik derinliğe sahiptir
+}
 
 
 def _body_half_at(lm: Dict[str, Point], y: float) -> float:
@@ -59,10 +64,10 @@ def _arm_point(lm: Dict[str, Point], side: str, fraction: float) -> Point:
     shoulder = np.array(lm[f"shoulder_{side}"]) + [-sign * radii["upper"] * 0.4, radii["upper"] * 0.6]
     elbow, wrist = np.array(lm[f"elbow_{side}"]), np.array(lm[f"wrist_{side}"])
     fraction = float(np.clip(fraction, 0.08, 1.1))
-    if fraction <= 0.52:
-        point = shoulder + (elbow - shoulder) * fraction / 0.52
+    if fraction <= 0.54:
+        point = shoulder + (elbow - shoulder) * fraction / 0.54
     else:
-        point = elbow + (wrist - elbow) * (fraction - 0.52) / 0.48
+        point = elbow + (wrist - elbow) * (fraction - 0.54) / 0.46
     return float(point[0]), float(point[1])
 
 
@@ -142,7 +147,8 @@ def build_garment_targets(
     def grow(body_half: float, zone: str) -> float:
         """Worn half-width: the body plus any excess girth draping outward."""
         excess = max(0.0, dims.get(zone, body[zone]) - body[zone])
-        return body_half + excess / DRAPE_DIVISOR * s / 2 + FABRIC_PX
+        divisor = ZONE_ELLIPSE_DIVISOR.get(zone, DRAPE_DIVISOR)
+        return body_half + excess / divisor * s / 2 + FABRIC_PX
 
     targets: Dict[str, Point] = {}
     if family in ("top", "dress"):

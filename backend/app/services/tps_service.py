@@ -70,7 +70,10 @@ class TPSService:
         )
 
         # 6. Composite layers over the (cached) silhouette background
-        silhouette_rgba = render_silhouette_to_rgba(landmarks=landmarks, canvas_shape=canvas)
+        gender = m.gender_presentation or "neutral"
+        silhouette_rgba = render_silhouette_to_rgba(
+            landmarks=landmarks, canvas_shape=canvas, gender_presentation=gender
+        )
         composite_rgba = composite_garment_over_silhouette(
             silhouette_rgba=silhouette_rgba,
             garment_warped_rgba=warped_garment_rgba,
@@ -99,7 +102,11 @@ class TPSService:
             success=True,
             category=category,
             result_image=rgba_to_base64_png(composite_rgba),
-            silhouette_image=silhouette_png_base64(landmarks, canvas) if req.include_silhouette else None,
+            silhouette_image=(
+                silhouette_png_base64(landmarks, canvas, gender_presentation=gender)
+                if req.include_silhouette
+                else None
+            ),
             fit_map_image=rgba_to_base64_png(fit_map_rgba),
             garment_warped=rgba_to_base64_png(warped_garment_rgba) if req.include_garment_layer else None,
             fit_analysis=fit_analysis,

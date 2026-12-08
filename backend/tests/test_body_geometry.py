@@ -9,7 +9,7 @@ import pytest
 
 from app.models.schemas import BodyMeasurements
 from app.services.silhouette_service import SilhouetteService
-from app.vision.body_geometry import build_body_paths
+from app.vision.body_geometry import build_body_paths, limb_radii, limb_radii
 from app.vision.compositing import render_silhouette_to_rgba
 
 
@@ -175,3 +175,51 @@ def test_raster_renderer_scales_the_complete_figure_to_requested_canvas():
     assert ys.min() == pytest.approx(45, abs=2)
     assert ys.max() == pytest.approx(475, abs=2)
     assert xs.min() > 0 and xs.max() < 400
+
+
+@pytest.mark.parametrize("profile", PROFILES[:5])
+def test_human_skeletal_proportions_and_natural_limb_alignment(profile):
+    m = BodyMeasurements(**profile)
+    lm = SilhouetteService.calculate_landmarks(m)
+    height = lm["foot_right"][1] - lm["head_top"][1]
+    leg_ratio = (lm["foot_right"][1] - lm["crotch"][1]) / height
+    assert 0.45 <= leg_ratio <= 0.52
+    assert lm["ankle_right"][0] <= lm["knee_right"][0] + 1.0
+    assert lm["wrist_right"][0] >= lm["elbow_right"][0] - 1.0
+
+
+def test_masculine_and_feminine_mannequin_anatomy_differ():
+    male = SilhouetteService.calculate_landmarks(BodyMeasurements(**PROFILES[0]))
+    female = SilhouetteService.calculate_landmarks(BodyMeasurements(**PROFILES[3]))
+    male_radii = limb_radii(male, "masculine")
+    female_radii = limb_radii(female, "feminine")
+
+    assert female["neck_right"][0] < male["neck_right"][0]
+    assert female_radii["upper"] < male_radii["upper"]
+    assert female_radii["forearm"] < male_radii["forearm"]
+    assert female["waist_right"][1] < male["waist_right"][1]
+
+
+@pytest.mark.parametrize("profile", PROFILES[:5])
+def test_mannequin_skeletal_proportions_and_limb_alignment(profile):
+    m = BodyMeasurements(**profile)
+    lm = SilhouetteService.calculate_landmarks(m)
+    height = lm["foot_right"][1] - lm["head_top"][1]
+    leg_ratio = (lm["foot_right"][1] - lm["crotch"][1]) / height
+    assert 0.45 <= leg_ratio <= 0.52
+    assert lm["ankle_right"][0] <= lm["knee_right"][0] + 1.0
+    assert lm["wrist_right"][0] >= lm["elbow_right"][0] - 1.0
+
+
+def test_masculine_and_feminine_mannequins_have_distinct_geometry():
+    shared = dict(height=172, chest_circ=94, waist_circ=76, hip_circ=96, shoulder_width=41, arm_length=60, torso_length=54)
+    male = SilhouetteService.calculate_landmarks(BodyMeasurements(**shared, gender_presentation="masculine"))
+    female = SilhouetteService.calculate_landmarks(BodyMeasurements(**shared, gender_presentation="feminine"))
+
+    assert female["neck_right"][0] < male["neck_right"][0]
+    assert female["waist_right"][1] < male["waist_right"][1]
+
+    male_radii = limb_radii(male, "masculine")
+    female_radii = limb_radii(female, "feminine")
+    assert female_radii["upper"] < male_radii["upper"]
+    assert female_radii["calf"] < male_radii["calf"]
